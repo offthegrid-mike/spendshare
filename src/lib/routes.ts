@@ -17,6 +17,8 @@ const SECONDARY: Record<string, { title: string; back: string }> = {
   [paths.search]: { title: 'Search', back: paths.spend },
   [paths.categories]: { title: 'Categories', back: paths.more },
   [paths.tags]: { title: 'Tags', back: paths.more },
+  [paths.recurring]: { title: 'Recurring', back: paths.more },
+  [paths.newRecurring]: { title: 'New recurring', back: paths.recurring },
   [paths.groupInvites]: { title: 'Invite', back: paths.more },
   [paths.groupSettings]: { title: 'Group settings', back: paths.more },
   [paths.newExpense]: { title: 'New expense', back: paths.spend },
@@ -26,6 +28,7 @@ const MONTH_SCOPED = new Set([paths.spend, paths.summary, paths.income]);
 
 const EDIT_EXPENSE_PATH = /^\/spend\/expense\/[^/]+\/edit$/;
 const REFUND_EXPENSE_PATH = /^\/spend\/expense\/[^/]+\/refund$/;
+const EDIT_RECURRING_PATH = /^\/spend\/recurring\/[^/]+\/edit$/;
 const TAG_PATH = /^\/spend\/tags\/([^/]+)$/;
 const PRICE_PATH = /^\/spend\/prices\/([^/]+)$/;
 
@@ -34,6 +37,7 @@ export function routeInfo(pathname: string): RouteInfo {
   if (secondary) return { kind: 'secondary', ...secondary };
   if (isEditExpensePath(pathname)) return { kind: 'secondary', title: 'Edit expense', back: paths.spend };
   if (isRefundExpensePath(pathname)) return { kind: 'secondary', title: 'Refund', back: paths.spend };
+  if (EDIT_RECURRING_PATH.test(pathname)) return { kind: 'secondary', title: 'Edit recurring', back: paths.recurring };
   const tag = TAG_PATH.exec(pathname);
   if (tag) return { kind: 'secondary', title: safeDecode(tag[1]), back: paths.tags };
   const price = PRICE_PATH.exec(pathname);

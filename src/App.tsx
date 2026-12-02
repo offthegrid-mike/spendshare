@@ -11,6 +11,9 @@ import NotAllowed from './features/auth/NotAllowed';
 import GroupSettings from './features/groups/GroupSettings';
 import SendInvite from './features/invites/SendInvite';
 import CategoryManager from './features/categories/CategoryManager';
+import RecurringList from './features/recurring/RecurringList';
+import RecurringEditor from './features/recurring/RecurringEditor';
+import { useRecurringGeneration } from './hooks/useRecurringGeneration';
 import { useGroup } from './hooks/useGroup';
 import ExpenseEditor from './features/expenses/ExpenseEditor';
 import RefundRoute from './features/expenses/RefundRoute';
@@ -100,6 +103,11 @@ function PurchaseEditRoute({ group, user, expense, items }: { group: GroupDoc; u
   );
 }
 
+function EditRecurringRoute({ group, uid }: { group: GroupDoc; uid: string }) {
+  const { id } = useParams<{ id: string }>();
+  return id ? <RecurringEditor key={id} group={group} uid={uid} recurringId={id} /> : null;
+}
+
 function TagRoute({ group }: { group: GroupDoc }) {
   const { tag } = useParams<{ tag: string }>();
   // The key starts each tag's page fresh.
@@ -141,6 +149,8 @@ function App() {
   const { households: groups, trips } = useMemo(() => splitGroups(allGroups), [allGroups]);
   const { selectedGroupId, setGroup, pendingGroupId, clearPendingGroup } = useUIStore();
   const { group } = useGroup(allowedUser ? selectedGroupId : null);
+  // Adds the recurring expenses that have come due while someone has the app open.
+  useRecurringGeneration(group, allowedUser?.uid);
 
   // Keep the selection valid, and select a just-joined group once it arrives.
   useEffect(() => {
@@ -191,6 +201,9 @@ function App() {
           path="search"
           element={group ? <SearchScreen group={group} /> : <RouteSkeleton />}
         />
+        <Route path="recurring" element={group ? <RecurringList group={group} /> : <RouteSkeleton />} />
+        <Route path="recurring/new" element={group ? <RecurringEditor key={group.id} group={group} uid={user.uid} /> : <RouteSkeleton />} />
+        <Route path="recurring/:id/edit" element={group ? <EditRecurringRoute group={group} uid={user.uid} /> : <RouteSkeleton />} />
         <Route path="tags" element={group ? <TagsScreen group={group} /> : <RouteSkeleton />} />
         <Route path="tags/:tag" element={group ? <TagRoute group={group} /> : <RouteSkeleton />} />
         <Route path="prices/:name" element={group ? <PriceRoute group={group} /> : <RouteSkeleton />} />

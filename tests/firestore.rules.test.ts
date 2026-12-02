@@ -544,6 +544,50 @@ describe('/groups financial sub-collection validation (M-2)', () => {
   });
 
   // --- Category budgets ---
+  describe('recurring expenses', () => {
+    const recDoc = (db: Firestore, id = 'r1') => doc(db, 'groups', 'group6', 'recurring', id);
+    const asUser = (uid: string, email: string) => testEnv.authenticatedContext(uid, { email, email_verified: true }).firestore();
+    const recurring = (extra: Record<string, unknown> = {}) => ({
+      groupId: 'group6', shopName: 'Landlord', payerUid: 'userA', period: 'weekly',
+      startDate: '2026-06-01', nextDue: '2026-06-01', total: 30000, createdByUid: 'userB',
+      items: [{ name: 'Rent', categoryId: 'c1', category: 'Housing', amount: 30000, unitAmount: 30000, quantity: 1, shared: true }],
+      ...extra,
+    });
+
+    it('lets a member create, amend and remove one', async () => {
+      const bob = asUser('userB', 'bob@test.com');
+      await assertSucceeds(setDoc(recDoc(bob), recurring()));
+      await assertSucceeds(updateDoc(recDoc(bob), { period: 'monthly', nextDue: '2026-07-01' }));
+      await assertSucceeds(deleteDoc(recDoc(bob)));
+    });
+
+    it('lets another member amend it, and keeps its author', async () => {
+      await assertSucceeds(setDoc(recDoc(asUser('userB', 'bob@test.com')), recurring()));
+      await assertSucceeds(updateDoc(recDoc(asUser('userA', 'alicea@test.com')), { shopName: 'Landlord Ltd' }));
+      await assertFails(updateDoc(recDoc(asUser('userA', 'alicea@test.com')), { createdByUid: 'userA' }));
+    });
+
+    it('denies a non-member, and a new one authored as someone else', async () => {
+      await assertFails(setDoc(recDoc(asUser('userC', 'userc@test.com')), recurring({ createdByUid: 'userC' })));
+      await assertFails(setDoc(recDoc(asUser('userB', 'bob@test.com')), recurring({ createdByUid: 'userA' })));
+    });
+
+    it('denies a payer who is not in the group, an unknown period and a bad date', async () => {
+      const bob = asUser('userB', 'bob@test.com');
+      await assertFails(setDoc(recDoc(bob), recurring({ payerUid: 'stranger' })));
+      await assertFails(setDoc(recDoc(bob), recurring({ period: 'yearly' })));
+      await assertFails(setDoc(recDoc(bob), recurring({ nextDue: 'soon' })));
+    });
+
+    it('lets a member add the expense a recurrence is due for', async () => {
+      const bob = asUser('userB', 'bob@test.com');
+      await assertSucceeds(setDoc(doc(bob, 'groups', 'group6', 'expenses', 'rec_r1_2026-06-01'), {
+        groupId: 'group6', month: '2026-06', shopName: 'Landlord', payerUid: 'userA', total: 30000, itemCount: 1,
+        createdByUid: 'userB', date: Timestamp.now(), createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+      }));
+    });
+  });
+
   describe('category budgets', () => {
     const category = (extra: Record<string, unknown> = {}) => ({ id: 'c1', name: 'Groceries', order: 0, archived: false, ...extra });
     const catDoc = (db: Firestore) => doc(db, 'groups', 'group6', 'categories', 'c1');

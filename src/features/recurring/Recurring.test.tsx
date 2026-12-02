@@ -1,0 +1,187 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router-dom';
+import type { GroupDoc, RecurringDoc } from '../../types/models';
+
+const { useRecurring, saveRecurring, removeRecurring, navigate } = vi.hoisted(() => ({
+  useRecurring: vi.fn(),
+  saveRecurring: vi.fn().mockResolvedValue('r1'),
+  removeRecurring: vi.fn().mockResolvedValue(undefined),
+  navigate: vi.fn(),
+}));
+vi.mock('../../hooks/useRecurring', () => ({ useRecurring: (...a: unknown[]) => useRecurring(...a) }));
+vi.mock('../../lib/recurrenceWrite', () => ({
+  saveRecurring: (...a: unknown[]) => saveRecurring(...a),
+  removeRecurring: (...a: unknown[]) => removeRecurring(...a),
+}));
+const { cats } = vi.hoisted(() => ({
+  cats: {
+    value: {
+      all: [{ id: 'c1', name: 'Housing', order: 0, archived: false }],
+      active: [{ id: 'c1', name: 'Housing', order: 0, archived: false }],
+      loading: false,
+    },
+  },
+}));
+vi.mock('../../hooks/useCategories', () => ({ useCategories: () => cats.value }));
+vi.mock('react-router-dom', async (orig) => ({ ...(await orig<typeof import('react-router-dom')>()), useNavigate: () => navigate }));
+
+import RecurringList from './RecurringList';
+import RecurringEditor from './RecurringEditor';
+
+const group = {
+  id: 'g1', currency: 'AUD',
+  members: { u1: { displayName: 'Ann' }, u2: { displayName: 'Bo' } },
+} as unknown as GroupDoc;
+
+const rec: RecurringDoc = {
+  id: 'r1', groupId: 'g1', shopName: 'Landlord', payerUid: 'u1', period: 'fortnightly',
+  startDate: '2026-06-01', nextDue: '2026-06-15',
+  items: [{ name: 'Rent', categoryId: 'c1', category: 'Housing', amount: 30000, unitAmount: 30000, quantity: 1, shared: true }],
+  total: 30000, createdByUid: 'u1', createdAt: 'x' as never, updatedAt: 'x' as never,
+};
+
+const wrap = (ui: React.ReactElement) => render(<MemoryRouter>{ui}</MemoryRouter>);
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  useRecurring.mockReturnValue({ items: [rec], loading: false });
+  cats.value = {
+    all: [{ id: 'c1', name: 'Housing', order: 0, archived: false }],
+    active: [{ id: 'c1', name: 'Housing', order: 0, archived: false }],
+    loading: false,
+  };
+});
+
+describe('RecurringList', () => {
+  it('shows each recurrence with its period, amount and next date', () => {
+    wrap(<RecurringList group={group} />);
+    expect(screen.getByText('Landlord')).toBeInTheDocument();
+    expect(screen.getByText(/Fortnightly · A\$300\.00 · next/)).toBeInTheDocument();
+  });
+
+  it('says when there are none', () => {
+    useRecurring.mockReturnValue({ items: [], loading: false });
+    wrap(<RecurringList group={group} />);
+    expect(screen.getByText('No recurring expenses yet.')).toBeInTheDocument();
+  });
+
+  it('removes only after confirming', async () => {
+    const user = userEvent.setup();
+    wrap(<RecurringList group={group} />);
+    await user.click(screen.getByRole('button', { name: 'Remove Landlord' }));
+    expect(removeRecurring).not.toHaveBeenCalled();
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Remove' }));
+    expect(removeRecurring).toHaveBeenCalledWith('g1', 'r1');
+  });
+});
+
+describe('RecurringEditor', () => {
+  it('creates a recurrence with the chosen period', async () => {
+    const user = userEvent.setup();
+    wrap(<RecurringEditor group={group} uid="u1" />);
+    await user.type(screen.getByLabelText('Name'), 'Gym');
+    await user.selectOptions(screen.getByLabelText('Repeats'), 'weekly');
+    await user.type(screen.getByLabelText('Item 1 name'), 'Membership');
+    await user.type(screen.getByLabelText('Item 1 amount'), '25');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(saveRecurring).toHaveBeenCalled());
+    const [gid, uid, existing, input] = saveRecurring.mock.calls[0];
+    expect([gid, uid, existing]).toEqual(['g1', 'u1', null]);
+    expect(input).toMatchObject({ shopName: 'Gym', period: 'weekly', payerUid: 'u1' });
+    expect(input.items[0]).toMatchObject({ name: 'Membership', amount: 2500, category: 'Housing' });
+    expect(navigate).toHaveBeenCalledWith('/spend/recurring');
+  });
+
+  it('will not save without a name or an item amount', async () => {
+    const user = userEvent.setup();
+    wrap(<RecurringEditor group={group} uid="u1" />);
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(screen.getByRole('alert')).toHaveTextContent(/Enter a name/);
+    expect(saveRecurring).not.toHaveBeenCalled();
+  });
+
+  it('amends an existing recurrence, prefilled', async () => {
+    const user = userEvent.setup();
+    wrap(<RecurringEditor group={group} uid="u2" recurringId="r1" />);
+    expect(screen.getByLabelText('Name')).toHaveValue('Landlord');
+    expect(screen.getByLabelText('Repeats')).toHaveValue('fortnightly');
+    await user.selectOptions(screen.getByLabelText('Repeats'), 'monthly');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(saveRecurring).toHaveBeenCalled());
+    expect(saveRecurring.mock.calls[0][2]).toBe(rec);
+    expect(saveRecurring.mock.calls[0][3]).toMatchObject({ period: 'monthly' });
+    expect(saveRecurring.mock.calls[0][3].nextDue).toBeUndefined();
+  });
+
+  it('leaves the date out when amending without touching it', async () => {
+    const user = userEvent.setup();
+    wrap(<RecurringEditor group={group} uid="u1" recurringId="r1" />);
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(saveRecurring).toHaveBeenCalledTimes(1));
+    expect(saveRecurring.mock.calls[0][3].nextDue).toBeUndefined();
+  });
+
+  it('sends the date once the user changes it', async () => {
+    const user = userEvent.setup();
+    wrap(<RecurringEditor group={group} uid="u1" recurringId="r1" />);
+    await user.clear(screen.getByLabelText('Next on'));
+    await user.type(screen.getByLabelText('Next on'), '2026-07-01');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(saveRecurring).toHaveBeenCalledTimes(1));
+    expect(saveRecurring.mock.calls[0][3].nextDue).toBe('2026-07-01');
+  });
+
+  it('keeps the category of an item whose category was archived', async () => {
+    const user = userEvent.setup();
+    cats.value = {
+      all: [{ id: 'c1', name: 'Housing', order: 0, archived: false }, { id: 'c9', name: 'Rent', order: 1, archived: true }],
+      active: [{ id: 'c1', name: 'Housing', order: 0, archived: false }],
+      loading: false,
+    };
+    useRecurring.mockReturnValue({
+      items: [{ ...rec, items: [{ ...rec.items[0], categoryId: 'c9', category: 'Rent' }] }],
+      loading: false,
+    });
+    wrap(<RecurringEditor group={group} uid="u1" recurringId="r1" />);
+    expect(screen.getByRole('option', { name: 'Rent (archived)' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(saveRecurring).toHaveBeenCalled());
+    expect(saveRecurring.mock.calls[0][3].items[0]).toMatchObject({ categoryId: 'c9', category: 'Rent' });
+  });
+
+  it('waits for categories, so a new item never has an empty category', () => {
+    cats.value = { all: [], active: [], loading: true };
+    wrap(<RecurringEditor group={group} uid="u1" />);
+    expect(screen.getByText('Loading…')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Name')).not.toBeInTheDocument();
+  });
+
+  it('asks for a category when the group has none', async () => {
+    const user = userEvent.setup();
+    cats.value = { all: [], active: [], loading: false };
+    wrap(<RecurringEditor group={group} uid="u1" />);
+    await user.type(screen.getByLabelText('Name'), 'Gym');
+    await user.type(screen.getByLabelText('Item 1 name'), 'Fee');
+    await user.type(screen.getByLabelText('Item 1 amount'), '5');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(screen.getByRole('alert')).toHaveTextContent(/Add a category/);
+    expect(saveRecurring).not.toHaveBeenCalled();
+  });
+
+  it('removes from the editor after confirming', async () => {
+    const user = userEvent.setup();
+    wrap(<RecurringEditor group={group} uid="u1" recurringId="r1" />);
+    await user.click(screen.getByRole('button', { name: 'Remove' }));
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Remove' }));
+    await waitFor(() => expect(removeRecurring).toHaveBeenCalledWith('g1', 'r1'));
+    expect(navigate).toHaveBeenCalledWith('/spend/recurring');
+  });
+
+  it('says so when the recurrence is gone', () => {
+    useRecurring.mockReturnValue({ items: [], loading: false });
+    wrap(<RecurringEditor group={group} uid="u1" recurringId="nope" />);
+    expect(screen.getByText(/no longer exists/)).toBeInTheDocument();
+  });
+});

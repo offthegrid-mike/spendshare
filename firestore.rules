@@ -195,6 +195,24 @@ service cloud.firestore {
           && (!('monthlyBudget' in request.resource.data)
               || (request.resource.data.monthlyBudget is int && request.resource.data.monthlyBudget >= 0));
       }
+      // Recurring expenses (households): a template that adds an expense each period.
+      match /recurring/{recurringId} {
+        allow read, delete: if isMember(groupId);
+        // The payer is on the group, and a new one is authored by whoever saves it.
+        allow create, update: if isMember(groupId)
+          && request.resource.data.payerUid in get(/databases/$(database)/documents/groups/$(groupId)).data.memberUids
+          && (resource == null
+              ? request.resource.data.createdByUid == request.auth.uid
+              : request.resource.data.createdByUid == resource.data.createdByUid)
+          && request.resource.data.period in ['weekly', 'fortnightly', 'monthly']
+          && isIsoDate(request.resource.data.startDate)
+          && isIsoDate(request.resource.data.nextDue)
+          && request.resource.data.total is number
+          && request.resource.data.total >= 0
+          && request.resource.data.items is list
+          && request.resource.data.items.size() >= 1
+          && request.resource.data.items.size() <= 50;
+      }
       match /expenses/{expenseId} {
         allow read: if isMember(groupId);
         allow delete: if isMember(groupId) && tripOpen(groupId);
