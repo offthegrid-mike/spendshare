@@ -41,11 +41,12 @@ describe('useRecurringGeneration', () => {
     expect(useRecurring).toHaveBeenCalledWith(null);
   });
 
-  it('does not start a second run for the same date while one is under way', () => {
+  it('does not start a second run for a recurrence while one is under way, even once its date moves on', () => {
     generate.mockReturnValue(new Promise(() => {}));
     useRecurring.mockReturnValue({ items: [rec('a', '2026-06-01')], loading: false });
     const { rerender } = renderHook(() => useRecurringGeneration(group, 'u1'));
-    useRecurring.mockReturnValue({ items: [rec('a', '2026-06-01')], loading: false });
+    // The first batch landed, so the snapshot shows the next date.
+    useRecurring.mockReturnValue({ items: [rec('a', '2026-06-08')], loading: false });
     rerender();
     expect(generate).toHaveBeenCalledTimes(1);
   });

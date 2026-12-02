@@ -24,15 +24,17 @@ function toLine(it: RecurringItem): Line {
 /** New when `recurringId` is missing; otherwise amends that recurrence. */
 export default function RecurringEditor({ group, uid, recurringId }: { group: GroupDoc; uid: string; recurringId?: string }) {
   const { items: all, loading } = useRecurring(group.id);
+  const { loading: catsLoading } = useCategories(group.id);
   const existing = recurringId ? (all.find((r) => r.id === recurringId) ?? null) : null;
-  if (recurringId && loading) return <div className="p-4 text-ink-muted">Loading…</div>;
+  // The form picks its default category when it opens, so it waits for them.
+  if (catsLoading || (recurringId && loading)) return <div className="p-4 text-ink-muted">Loading…</div>;
   if (recurringId && !existing) return <div className="p-4 text-ink-muted">This recurring expense no longer exists.</div>;
   return <Form key={existing?.id ?? 'new'} group={group} uid={uid} existing={existing} />;
 }
 
 function Form({ group, uid, existing }: { group: GroupDoc; uid: string; existing: RecurringDoc | null }) {
   const navigate = useNavigate();
-  const { active: cats } = useCategories(group.id);
+  const { all: allCats, active: cats } = useCategories(group.id);
   const today = dayKey(new Date());
   const defaultCat = cats[0]?.id ?? '';
 
@@ -40,6 +42,8 @@ function Form({ group, uid, existing }: { group: GroupDoc; uid: string; existing
   const [payerUid, setPayerUid] = useState(existing?.payerUid ?? uid);
   const [period, setPeriod] = useState<RecurrencePeriod>(existing?.period ?? 'monthly');
   const [nextDue, setNextDue] = useState(existing?.nextDue ?? today);
+  // Only a date the user changed is saved, so an occurrence added while this is open isn't undone.
+  const [dateTouched, setDateTouched] = useState(false);
   const [lines, setLines] = useState<Line[]>(existing ? existing.items.map(toLine) : [blankLine(defaultCat)]);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -57,19 +61,22 @@ function Form({ group, uid, existing }: { group: GroupDoc; uid: string; existing
     if (!/^\d{4}-\d{2}-\d{2}$/.test(nextDue)) return setError('Choose a date.');
     // An existing recurrence may keep a date that has passed (it is about to catch up); a new one may not start in the past.
     if (!existing && nextDue < today) return setError('Choose today or a later date.');
+    if (cats.length === 0) return setError('Add a category first (More → Categories).');
     if (lines.some((l) => !l.name.trim() || !(Number(l.amount) >= 0) || l.amount.trim() === '')) {
       return setError('Every item needs a name and an amount.');
     }
     const items: RecurringItem[] = lines.map((l) => {
       const unit = toCents(l.amount);
       const q = parseQty(l.quantity);
-      const cat = cats.find((c) => c.id === l.categoryId);
-      return { name: l.name.trim(), categoryId: l.categoryId, category: cat?.name ?? '', amount: unit * q, unitAmount: unit, quantity: q, shared: l.shared };
+      // An item may keep a category that has since been archived.
+      const categoryId = l.categoryId || defaultCat;
+      const cat = allCats.find((c) => c.id === categoryId);
+      return { name: l.name.trim(), categoryId, category: cat?.name ?? '', amount: unit * q, unitAmount: unit, quantity: q, shared: l.shared };
     });
     setError('');
     setSaving(true);
     try {
-      await saveRecurring(group.id, uid, existing, { shopName, payerUid, period, nextDue, items });
+      await saveRecurring(group.id, uid, existing, { shopName, payerUid, period, nextDue: !existing || dateTouched ? nextDue : undefined, items });
       navigate(paths.recurring);
     } catch {
       setError('Failed to save.');
@@ -109,7 +116,7 @@ function Form({ group, uid, existing }: { group: GroupDoc; uid: string; existing
         </label>
         <label className="block text-sm font-medium text-ink">
           {existing ? 'Next on' : 'Starts on'}
-          <input type="date" className="field mt-1 w-full" value={nextDue} min={existing ? undefined : today} onChange={(e) => setNextDue(e.target.value)} />
+          <input type="date" className="field mt-1 w-full" value={nextDue} min={existing ? undefined : today} onChange={(e) => { setNextDue(e.target.value); setDateTouched(true); }} />
         </label>
       </div>
       <label className="block text-sm font-medium text-ink">
@@ -127,9 +134,9 @@ function Form({ group, uid, existing }: { group: GroupDoc; uid: string; existing
           <div key={i} className="card space-y-2 p-3">
             <input className="field w-full" aria-label={`Item ${i + 1} name`} placeholder="Item" value={l.name} onChange={(e) => patch(i, { name: e.target.value })} />
             <div className="grid grid-cols-[1fr_5rem_5rem] gap-2">
-              <select className="field" aria-label={`Item ${i + 1} category`} value={l.categoryId} onChange={(e) => patch(i, { categoryId: e.target.value })}>
-                {cats.map((c) => (
-                  <option key={c.id} value={c.id}>{c.name}</option>
+              <select className="field" aria-label={`Item ${i + 1} category`} value={l.categoryId || defaultCat} onChange={(e) => patch(i, { categoryId: e.target.value })}>
+                {allCats.filter((c) => !c.archived || c.id === l.categoryId).map((c) => (
+                  <option key={c.id} value={c.id}>{c.archived ? `${c.name} (archived)` : c.name}</option>
                 ))}
               </select>
               <input className="field" inputMode="decimal" aria-label={`Item ${i + 1} amount`} placeholder="0.00" value={l.amount} onChange={(e) => patch(i, { amount: e.target.value })} />

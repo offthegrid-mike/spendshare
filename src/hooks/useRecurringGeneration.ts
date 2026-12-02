@@ -19,10 +19,11 @@ export function useRecurringGeneration(group: GroupDoc | null, uid: string | und
     const today = dayKey(new Date());
     for (const rec of items) {
       if (rec.nextDue > today) continue;
-      const key = `${rec.id}@${rec.nextDue}`;
-      if (inFlight.current.has(key)) continue;
-      inFlight.current.add(key);
-      void generateDueOccurrences(rec, today, uid).finally(() => inFlight.current.delete(key));
+      // One run per recurrence: it works through every due date itself, and each
+      // date moves nextDue on, so keying on the date would start a second run.
+      if (inFlight.current.has(rec.id)) continue;
+      inFlight.current.add(rec.id);
+      void generateDueOccurrences(rec, today, uid).finally(() => inFlight.current.delete(rec.id));
     }
   }, [household, uid, items, loading]);
 }

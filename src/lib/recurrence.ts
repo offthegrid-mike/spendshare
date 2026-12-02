@@ -7,7 +7,7 @@ export const RECURRENCE_PERIODS: { value: RecurrencePeriod; label: string }[] = 
   { value: 'monthly', label: 'Monthly' },
 ];
 
-/** Most occurrences added in one catch-up, so a long absence can't flood the group. */
+/** Most occurrences added in one catch-up run; any more due are added the next time the app opens. */
 export const MAX_CATCH_UP = 31;
 
 export function isRecurrencePeriod(v: unknown): v is RecurrencePeriod {
