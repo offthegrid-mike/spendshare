@@ -59,6 +59,11 @@ vi.mock('./features/groups/CreateGroup', () => ({ default: () => <div data-testi
 vi.mock('./features/invites/PendingInvites', () => ({ default: () => <div data-testid="pending-invites" /> }));
 vi.mock('./features/groups/GroupSettings', () => ({ default: () => <div data-testid="group-settings" /> }));
 vi.mock('./features/invites/SendInvite', () => ({ default: () => <div data-testid="send-invite" /> }));
+vi.mock('./hooks/useRecurringGeneration', () => ({ useRecurringGeneration: () => undefined }));
+vi.mock('./features/recurring/RecurringList', () => ({ default: () => <div data-testid="recurring-list" /> }));
+vi.mock('./features/recurring/RecurringEditor', () => ({
+  default: ({ recurringId }: { recurringId?: string }) => <div data-testid="recurring-editor">{recurringId ?? 'new'}</div>,
+}));
 vi.mock('./features/categories/CategoryManager', () => ({ default: () => <div data-testid="category-manager" /> }));
 vi.mock('./features/expenses/ExpenseEditor', () => ({
   default: ({ expense, refunded }: { expense?: { id: string }; refunded?: number }) => (
@@ -213,6 +218,9 @@ describe('App route table', () => {
     { name: 'edit expense', path: paths.editExpense('x'), screen: 'expense-editor', editing: 'x' },
     { name: 'refund', path: paths.refundExpense('x'), screen: 'refund-route', editing: '' },
     { name: 'tags', path: paths.tags, screen: 'tags-screen' },
+    { name: 'recurring', path: paths.recurring, screen: 'recurring-list' },
+    { name: 'new recurring', path: paths.newRecurring, screen: 'recurring-editor' },
+    { name: 'edit recurring', path: paths.editRecurring('r1'), screen: 'recurring-editor' },
   ];
 
   it.each(screens)('serves $name at $path without redirecting', ({ path, screen: testId, editing }) => {

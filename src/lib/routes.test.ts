@@ -32,6 +32,9 @@ describe('routeInfo', () => {
   });
 
   it('gives Tags a back link to More, and a tag page a back link to Tags titled by the tag', () => {
+    expect(routeInfo(paths.recurring)).toEqual({ kind: 'secondary', title: 'Recurring', back: paths.more });
+    expect(routeInfo(paths.newRecurring)).toEqual({ kind: 'secondary', title: 'New recurring', back: paths.recurring });
+    expect(routeInfo(paths.editRecurring('r1'))).toEqual({ kind: 'secondary', title: 'Edit recurring', back: paths.recurring });
     expect(routeInfo(paths.tags)).toEqual({ kind: 'secondary', title: 'Tags', back: paths.more });
     expect(routeInfo(paths.tag('Holiday 2026'))).toEqual({ kind: 'secondary', title: 'Holiday 2026', back: paths.tags });
   });

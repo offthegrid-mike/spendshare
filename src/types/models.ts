@@ -52,6 +52,24 @@ export interface ExpenseDoc {
 export type TripPayment =
   | { kind: 'card'; rate: number; rateStatus: 'estimated' | 'actual'; homeTotal?: number }
   | { kind: 'wallet'; walletId: string };
+/** One line of a recurring expense; amounts in cents, `amount` = unitAmount * quantity. */
+export interface RecurringItem {
+  name: string; categoryId: string; category: string;
+  amount: number; unitAmount: number; quantity: number; shared: boolean;
+}
+/**
+ * A household expense that adds itself every period: groups/{gid}/recurring/{id}
+ * (lib/recurrence.ts, features/recurring). Occurrences are written when a member
+ * opens the app, one per due date, as ordinary expenses.
+ */
+export interface RecurringDoc {
+  id: string; groupId: string; shopName: string; payerUid: Uid;
+  period: 'weekly' | 'fortnightly' | 'monthly';
+  startDate: string; // 'YYYY-MM-DD'; its day of the month anchors a monthly recurrence
+  nextDue: string;   // 'YYYY-MM-DD'; the next occurrence still to be added
+  items: RecurringItem[]; total: number;
+  createdByUid: Uid; createdAt: Timestamp; updatedAt: Timestamp;
+}
 export interface ItemDoc {
   id: string; groupId: string; expenseId: string; month: string;
   name: string; categoryId: string; category: string; amount: number; shared: boolean;
