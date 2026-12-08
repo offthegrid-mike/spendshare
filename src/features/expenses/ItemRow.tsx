@@ -244,16 +244,18 @@ export default function ItemRow({
             )}
           />
 
-          <Checkbox {...register(`items.${index}.shared`)}>Shared</Checkbox>
+          <div className="flex items-center justify-between gap-3">
+            <Checkbox {...register(`items.${index}.shared`)}>Shared</Checkbox>
 
-          <button
-            type="button"
-            onClick={handleRemoveClick}
-            onBlur={disarm}
-            className="text-sm text-negative hover:underline"
-          >
-            {armed ? 'Click again to remove' : 'Remove item'}
-          </button>
+            <button
+              type="button"
+              onClick={handleRemoveClick}
+              onBlur={disarm}
+              className="text-sm text-negative hover:underline"
+            >
+              {armed ? 'Click again to remove' : 'Remove item'}
+            </button>
+          </div>
         </div>
       )}
     </div>
