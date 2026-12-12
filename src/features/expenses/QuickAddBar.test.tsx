@@ -130,6 +130,45 @@ describe('QuickAddBar', () => {
   });
 });
 
+describe('QuickAddBar pasting a list', () => {
+  const paste = (text: string) =>
+    fireEvent.paste(screen.getByPlaceholderText(/item name/i), {
+      clipboardData: { getData: (type: string) => (type === 'text/plain' ? text : '') },
+    });
+
+  it('adds one item per pasted line, with the sticky category and shared setting', () => {
+    const { onAdd } = setup();
+    fireEvent.click(screen.getByRole('combobox', { name: /category/i }));
+    fireEvent.click(screen.getByRole('option', { name: 'Bakery' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Shared' }));
+    paste('  Sourdough loaf 6.50\nCroissant  3 \n');
+    expect(onAdd).toHaveBeenNthCalledWith(1, { name: 'Sourdough loaf', amount: '6.50', quantity: '1', categoryId: 'c2', shared: false });
+    expect(onAdd).toHaveBeenNthCalledWith(2, { name: 'Croissant', amount: '3', quantity: '1', categoryId: 'c2', shared: false });
+    expect((screen.getByPlaceholderText(/item name/i) as HTMLInputElement).value).toBe('');
+    expect(screen.getByRole('status')).toHaveTextContent('Added 2 items.');
+  });
+
+  it('takes the category an item had before when its name is known', () => {
+    const { onAdd } = setup(suggestions);
+    paste('cherry 4\nMilk 2');
+    expect(onAdd).toHaveBeenNthCalledWith(1, expect.objectContaining({ name: 'cherry', categoryId: 'c1' }));
+    expect(onAdd).toHaveBeenNthCalledWith(2, expect.objectContaining({ name: 'Milk', categoryId: '' }));
+  });
+
+  it('says which lines it could not read', () => {
+    const { onAdd } = setup();
+    paste('Milk 2\nNo price here');
+    expect(onAdd).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('status')).toHaveTextContent('Added 1 item. Skipped 1 line without a price: “No price here”.');
+  });
+
+  it('leaves a single-line paste to the text field', () => {
+    const { onAdd } = setup();
+    paste('Milk 2');
+    expect(onAdd).not.toHaveBeenCalled();
+  });
+});
+
 describe('QuickAddBar last price', () => {
   const priced = [
     { name: 'Cherry', categoryId: 'c1', category: 'Fruit', count: 5, last: { unit: 340, shop: 'Coles', date: '2026-10-12' } },

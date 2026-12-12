@@ -852,7 +852,8 @@ export default function ExpenseEditor({
 
         {fields.length === 0 ? (
           <p className="rounded-[10px] border border-dashed border-line px-4 py-6 text-center text-sm text-ink-muted">
-            No items yet. Add your first one above.
+            No items yet. Add your first one above, or paste a list into the item name with one
+            “name price” per line.
           </p>
         ) : (
           <div className="space-y-2">
