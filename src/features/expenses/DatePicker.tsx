@@ -36,9 +36,11 @@ interface Props {
   onChange: (value: string) => void;
   error?: string;
   disabled?: boolean;
+  /** Earliest day that can be picked (YYYY-MM-DD); earlier days are greyed out. */
+  min?: string;
 }
 
-export default function DatePicker({ id, value, name = 'Date', onChange, error, disabled = false }: Props) {
+export default function DatePicker({ id, value, name = 'Date', onChange, error, disabled = false, min }: Props) {
   const [open, setOpen] = useState(false);
   // The month shown, and whether the month/year grid replaces the days.
   const [view, setView] = useState<Date>(() => new Date());
@@ -47,6 +49,9 @@ export default function DatePicker({ id, value, name = 'Date', onChange, error, 
 
   const parsed = value ? parse(value, 'yyyy-MM-dd', new Date()) : undefined;
   const selected = parsed && isValid(parsed) ? parsed : undefined;
+
+  const minParsed = min ? parse(min, 'yyyy-MM-dd', new Date()) : undefined;
+  const minDate = minParsed && isValid(minParsed) ? minParsed : undefined;
 
   const thisYear = new Date().getFullYear();
   const selectedYear = selected?.getFullYear() ?? thisYear;
@@ -162,6 +167,7 @@ export default function DatePicker({ id, value, name = 'Date', onChange, error, 
             mode="single"
             selected={selected}
             onSelect={handleSelect}
+            disabled={minDate ? { before: minDate } : undefined}
             month={view}
             onMonthChange={setView}
             hideNavigation

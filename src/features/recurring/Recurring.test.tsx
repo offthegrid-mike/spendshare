@@ -25,13 +25,21 @@ const { cats } = vi.hoisted(() => ({
   },
 }));
 vi.mock('../../hooks/useCategories', () => ({ useCategories: () => cats.value }));
+// A stub calendar: one button picks 1 July 2026; the props it was given are kept.
+const { dayPickerProps } = vi.hoisted(() => ({ dayPickerProps: { value: {} as Record<string, unknown> } }));
+vi.mock('react-day-picker', () => ({
+  DayPicker: (props: { onSelect: (d: Date) => void }) => {
+    dayPickerProps.value = props;
+    return <button type="button" onClick={() => props.onSelect(new Date(2026, 6, 1))}>pick 1 July</button>;
+  },
+}));
 vi.mock('react-router-dom', async (orig) => ({ ...(await orig<typeof import('react-router-dom')>()), useNavigate: () => navigate }));
 
 import RecurringList from './RecurringList';
 import RecurringEditor from './RecurringEditor';
 
 const group = {
-  id: 'g1', currency: 'AUD',
+  id: 'g1', currency: 'AUD', memberUids: ['u1', 'u2'],
   members: { u1: { displayName: 'Ann' }, u2: { displayName: 'Bo' } },
 } as unknown as GroupDoc;
 
@@ -82,7 +90,8 @@ describe('RecurringEditor', () => {
     const user = userEvent.setup();
     wrap(<RecurringEditor group={group} uid="u1" />);
     await user.type(screen.getByLabelText('Name'), 'Gym');
-    await user.selectOptions(screen.getByLabelText('Repeats'), 'weekly');
+    await user.click(screen.getByRole('combobox', { name: 'Repeats' }));
+    await user.click(screen.getByRole('option', { name: 'Weekly' }));
     await user.type(screen.getByLabelText('Item 1 name'), 'Membership');
     await user.type(screen.getByLabelText('Item 1 amount'), '25');
     await user.click(screen.getByRole('button', { name: 'Save' }));
@@ -106,8 +115,9 @@ describe('RecurringEditor', () => {
     const user = userEvent.setup();
     wrap(<RecurringEditor group={group} uid="u2" recurringId="r1" />);
     expect(screen.getByLabelText('Name')).toHaveValue('Landlord');
-    expect(screen.getByLabelText('Repeats')).toHaveValue('fortnightly');
-    await user.selectOptions(screen.getByLabelText('Repeats'), 'monthly');
+    expect(screen.getByRole('combobox', { name: 'Repeats' })).toHaveTextContent('Fortnightly');
+    await user.click(screen.getByRole('combobox', { name: 'Repeats' }));
+    await user.click(screen.getByRole('option', { name: 'Monthly' }));
     await user.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(saveRecurring).toHaveBeenCalled());
     expect(saveRecurring.mock.calls[0][2]).toBe(rec);
@@ -126,8 +136,8 @@ describe('RecurringEditor', () => {
   it('sends the date once the user changes it', async () => {
     const user = userEvent.setup();
     wrap(<RecurringEditor group={group} uid="u1" recurringId="r1" />);
-    await user.clear(screen.getByLabelText('Next on'));
-    await user.type(screen.getByLabelText('Next on'), '2026-07-01');
+    await user.click(screen.getByRole('button', { name: 'Next on: Jun 15, 2026' }));
+    await user.click(screen.getByRole('button', { name: 'pick 1 July' }));
     await user.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(saveRecurring).toHaveBeenCalledTimes(1));
     expect(saveRecurring.mock.calls[0][3].nextDue).toBe('2026-07-01');
@@ -145,7 +155,9 @@ describe('RecurringEditor', () => {
       loading: false,
     });
     wrap(<RecurringEditor group={group} uid="u1" recurringId="r1" />);
+    await user.click(screen.getByRole('combobox', { name: 'Item 1 category' }));
     expect(screen.getByRole('option', { name: 'Rent (archived)' })).toBeInTheDocument();
+    await user.keyboard('{Escape}');
     await user.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(saveRecurring).toHaveBeenCalled());
     expect(saveRecurring.mock.calls[0][3].items[0]).toMatchObject({ categoryId: 'c9', category: 'Rent' });
@@ -177,6 +189,30 @@ describe('RecurringEditor', () => {
     await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Remove' }));
     await waitFor(() => expect(removeRecurring).toHaveBeenCalledWith('g1', 'r1'));
     expect(navigate).toHaveBeenCalledWith('/spend/recurring');
+  });
+
+  it('uses the app\'s own controls, not the browser\'s', async () => {
+    const user = userEvent.setup();
+    const { container } = wrap(<RecurringEditor group={group} uid="u1" />);
+    expect(container.querySelector('select, input[type="date"]')).toBeNull();
+    // Paid by is the member pills of the new expense page.
+    expect(screen.getByRole('radiogroup', { name: 'Paid by' })).toBeInTheDocument();
+    await user.click(screen.getByRole('radio', { name: /Bo/ }));
+    await user.click(screen.getByRole('checkbox', { name: 'Shared' }));
+    await user.type(screen.getByLabelText('Name'), 'Gym');
+    await user.type(screen.getByLabelText('Item 1 name'), 'Fee');
+    await user.type(screen.getByLabelText('Item 1 amount'), '5');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(saveRecurring).toHaveBeenCalled());
+    expect(saveRecurring.mock.calls[0][3]).toMatchObject({ payerUid: 'u2' });
+    expect(saveRecurring.mock.calls[0][3].items[0]).toMatchObject({ shared: false });
+  });
+
+  it('will not offer a past start date for a new recurrence', async () => {
+    const user = userEvent.setup();
+    wrap(<RecurringEditor group={group} uid="u1" />);
+    await user.click(screen.getByRole('button', { name: /^Starts on:/ }));
+    expect(dayPickerProps.value.disabled).toEqual({ before: expect.any(Date) });
   });
 
   it('says so when the recurrence is gone', () => {

@@ -11,6 +11,10 @@ import { parseQty } from '../expenses/expenseForm';
 import { paths } from '../../lib/paths';
 import LoadingButton from '../../components/LoadingButton';
 import ConfirmDialog from '../../components/ConfirmDialog';
+import Select from '../../components/ui/Select';
+import Switch from '../../components/ui/Switch';
+import DatePicker from '../expenses/DatePicker';
+import PayerPicker from '../expenses/PayerPicker';
 import type { GroupDoc, RecurringDoc, RecurringItem } from '../../types/models';
 
 interface Line { name: string; categoryId: string; amount: string; quantity: string; shared: boolean }
@@ -48,8 +52,6 @@ function Form({ group, uid, existing }: { group: GroupDoc; uid: string; existing
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [confirmingRemove, setConfirmingRemove] = useState(false);
-
-  const members = Object.entries(group.members);
 
   function patch(i: number, change: Partial<Line>) {
     setLines((ls) => ls.map((l, j) => (j === i ? { ...l, ...change } : l)));
@@ -106,27 +108,29 @@ function Form({ group, uid, existing }: { group: GroupDoc; uid: string; existing
         <input className="field mt-1 w-full" value={shopName} onChange={(e) => setShopName(e.target.value)} placeholder="Landlord, gym, Netflix…" />
       </label>
       <div className="grid grid-cols-2 gap-3">
-        <label className="block text-sm font-medium text-ink">
-          Repeats
-          <select className="field mt-1 w-full" value={period} onChange={(e) => setPeriod(e.target.value as RecurrencePeriod)}>
-            {RECURRENCE_PERIODS.map((p) => (
-              <option key={p.value} value={p.value}>{p.label}</option>
-            ))}
-          </select>
-        </label>
-        <label className="block text-sm font-medium text-ink">
-          {existing ? 'Next on' : 'Starts on'}
-          <input type="date" className="field mt-1 w-full" value={nextDue} min={existing ? undefined : today} onChange={(e) => { setNextDue(e.target.value); setDateTouched(true); }} />
-        </label>
+        <div>
+          <label htmlFor="recurring-period" className="mb-1 block text-sm font-medium text-ink">Repeats</label>
+          <Select
+            id="recurring-period"
+            title="Repeats"
+            value={period}
+            onChange={(v) => setPeriod(v as RecurrencePeriod)}
+            options={RECURRENCE_PERIODS}
+            className="w-full"
+          />
+        </div>
+        <div>
+          <label htmlFor="recurring-date" className="mb-1 block text-sm font-medium text-ink">{existing ? 'Next on' : 'Starts on'}</label>
+          <DatePicker
+            id="recurring-date"
+            name={existing ? 'Next on' : 'Starts on'}
+            value={nextDue}
+            min={existing ? undefined : today}
+            onChange={(v) => { setNextDue(v); setDateTouched(true); }}
+          />
+        </div>
       </div>
-      <label className="block text-sm font-medium text-ink">
-        Paid by
-        <select className="field mt-1 w-full" value={payerUid} onChange={(e) => setPayerUid(e.target.value)}>
-          {members.map(([id, m]) => (
-            <option key={id} value={id}>{m.displayName}</option>
-          ))}
-        </select>
-      </label>
+      <PayerPicker group={group} viewerUid={uid} value={payerUid} onChange={setPayerUid} />
 
       <fieldset className="space-y-3">
         <legend className="mb-1 text-sm font-medium text-ink">Items</legend>
@@ -134,18 +138,23 @@ function Form({ group, uid, existing }: { group: GroupDoc; uid: string; existing
           <div key={i} className="card space-y-2 p-3">
             <input className="field w-full" aria-label={`Item ${i + 1} name`} placeholder="Item" value={l.name} onChange={(e) => patch(i, { name: e.target.value })} />
             <div className="grid grid-cols-[1fr_5rem_5rem] gap-2">
-              <select className="field" aria-label={`Item ${i + 1} category`} value={l.categoryId || defaultCat} onChange={(e) => patch(i, { categoryId: e.target.value })}>
-                {allCats.filter((c) => !c.archived || c.id === l.categoryId).map((c) => (
-                  <option key={c.id} value={c.id}>{c.archived ? `${c.name} (archived)` : c.name}</option>
-                ))}
-              </select>
+              <Select
+                aria-label={`Item ${i + 1} category`}
+                title="Category"
+                value={l.categoryId || defaultCat}
+                onChange={(v) => patch(i, { categoryId: v })}
+                options={allCats
+                  .filter((c) => !c.archived || c.id === l.categoryId)
+                  .map((c) => ({ value: c.id, label: c.archived ? `${c.name} (archived)` : c.name }))}
+                className="min-w-0"
+              />
               <input className="field" inputMode="decimal" aria-label={`Item ${i + 1} amount`} placeholder="0.00" value={l.amount} onChange={(e) => patch(i, { amount: e.target.value })} />
               <input className="field" inputMode="numeric" aria-label={`Item ${i + 1} quantity`} value={l.quantity} onChange={(e) => patch(i, { quantity: e.target.value })} />
             </div>
             <div className="flex items-center justify-between">
-              <label className="flex items-center gap-2 text-sm text-ink">
-                <input type="checkbox" checked={l.shared} onChange={(e) => patch(i, { shared: e.target.checked })} /> Shared
-              </label>
+              <Switch checked={l.shared} onChange={(e) => patch(i, { shared: e.target.checked })}>
+                Shared
+              </Switch>
               {lines.length > 1 && (
                 <button type="button" aria-label={`Remove item ${i + 1}`} onClick={() => setLines((ls) => ls.filter((_, j) => j !== i))} className="text-ink-muted hover:text-negative">
                   <Trash2 size={16} aria-hidden="true" />
