@@ -4,19 +4,21 @@ export interface PastedItem {
   amount: string;
 }
 
-const lines = (text: string) => text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+const lines = (text: string) => text.split(/\r\n|\r|\n/).map((l) => l.trim()).filter(Boolean);
 
 /** Whether pasted text is a list to turn into items: two or more non-blank lines. */
 export function isItemList(text: string): boolean {
   return lines(text).length >= 2;
 }
 
-/** A price token as a plain decimal string ("$1,299.00" → "1299.00"), or null. */
+/** A price token as a plain decimal string ("$1,299.00" → "1299.00"), or null if it isn't a price above zero. */
 function readPrice(token: string): string | null {
-  // A currency sign or code in front ("$", "A$", "£") is dropped.
-  const bare = token.replace(/^[^\d.-]+/, '');
+  // Only a currency sign in front, maybe after a short country prefix ("$", "A$", "£"), is dropped,
+  // so a word like "B12" is never misread as a price.
+  const bare = token.replace(/^[A-Za-z]{0,3}\p{Sc}/u, '');
   const plain = /^\d{1,3}(,\d{3})+(\.\d+)?$/.test(bare) ? bare.replace(/,/g, '') : bare;
-  return /^(\d+(\.\d+)?|\.\d+)$/.test(plain) ? plain : null;
+  // Zero is refused, as it is when an item is added by hand.
+  return /^(\d+(\.\d+)?|\.\d+)$/.test(plain) && Number(plain) > 0 ? plain : null;
 }
 
 /**

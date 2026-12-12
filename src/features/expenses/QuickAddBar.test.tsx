@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, createEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import QuickAddBar from './QuickAddBar';
 
@@ -160,6 +160,19 @@ describe('QuickAddBar pasting a list', () => {
     paste('Milk 2\nNo price here');
     expect(onAdd).toHaveBeenCalledTimes(1);
     expect(screen.getByRole('status')).toHaveTextContent('Added 1 item. Skipped 1 line without a price: “No price here”.');
+  });
+
+  it('leaves a list with no prices to the text field, and keeps what was typed', () => {
+    const { onAdd } = setup();
+    fireEvent.change(screen.getByPlaceholderText(/item name/i), { target: { value: 'Milk' } });
+    const event = createEvent.paste(screen.getByPlaceholderText(/item name/i), {
+      clipboardData: { getData: () => 'Milk\nBread' },
+    });
+    fireEvent(screen.getByPlaceholderText(/item name/i), event);
+    expect(event.defaultPrevented).toBe(false);
+    expect(onAdd).not.toHaveBeenCalled();
+    expect(screen.queryByRole('status')).toBeNull();
+    expect((screen.getByPlaceholderText(/item name/i) as HTMLInputElement).value).toBe('Milk');
   });
 
   it('leaves a single-line paste to the text field', () => {

@@ -38,14 +38,15 @@ export default function QuickAddBar({ cats, suggestions, currency, onAdd }: Quic
   function handlePaste(e: React.ClipboardEvent) {
     const text = e.clipboardData.getData('text/plain');
     if (!isItemList(text)) return;
-    e.preventDefault();
     const { items, skipped } = parseItemList(text);
+    // Nothing reads as an item: let the text paste as usual.
+    if (items.length === 0) return;
+    e.preventDefault();
     for (const it of items) {
       // A name used before keeps its category; otherwise the current one.
       const known = suggestions.find((s) => normalizeNameKey(s.name) === normalizeNameKey(it.name));
       onAdd({ name: it.name, categoryId: known?.categoryId ?? categoryId, amount: it.amount, quantity: '1', shared });
     }
-    setName('');
     setError('');
     const added = `Added ${items.length} item${items.length === 1 ? '' : 's'}.`;
     const missed = skipped.length

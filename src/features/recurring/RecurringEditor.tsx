@@ -109,10 +109,9 @@ function Form({ group, uid, existing }: { group: GroupDoc; uid: string; existing
       </label>
       <div className="grid grid-cols-2 gap-3">
         <div>
-          <label id="recurring-period-label" htmlFor="recurring-period" className="mb-1 block text-sm font-medium text-ink">Repeats</label>
+          <label htmlFor="recurring-period" className="mb-1 block text-sm font-medium text-ink">Repeats</label>
           <Select
             id="recurring-period"
-            aria-labelledby="recurring-period-label"
             title="Repeats"
             value={period}
             onChange={(v) => setPeriod(v as RecurrencePeriod)}
