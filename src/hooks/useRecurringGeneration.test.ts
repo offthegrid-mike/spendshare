@@ -112,6 +112,42 @@ describe('useRecurringGeneration', () => {
     expect(catchUp).toHaveBeenCalledTimes(2);
   });
 
+  it('tries a refused recurrence again on a new day or when the app wakes, in case it was fixed elsewhere', async () => {
+    // Say the payer rejoined: the household changed, the recurrence didn't.
+    catchUp.mockResolvedValue({ added: 0, failed: true, refused: true });
+    const items = [rec('a', '2026-06-01')];
+    useRecurring.mockReturnValue({ items, loading: false });
+    const { rerender } = renderHook(() => useRecurringGeneration(group, 'u1'));
+    expect(catchUp).toHaveBeenCalledTimes(1);
+    await act(async () => {}); // the refusal has come back
+
+    clock.value = { today: '2026-06-10', wake: 1 };
+    rerender();
+    expect(catchUp).toHaveBeenCalledTimes(2);
+    clock.value = { today: '2026-06-11', wake: 2 };
+    rerender();
+    expect(catchUp).toHaveBeenCalledTimes(3);
+  });
+
+  it('keeps one retry timer however many runs fail', async () => {
+    vi.useFakeTimers();
+    catchUp.mockResolvedValue({ added: 0, failed: true });
+    useRecurring.mockReturnValue({ items: [rec('a', '2026-06-01'), rec('b', '2026-06-02')], loading: false });
+    renderHook(() => useRecurringGeneration(group, 'u1'));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(vi.getTimerCount()).toBe(1);
+  });
+
+  it('stops its retry timer once unmounted', async () => {
+    vi.useFakeTimers();
+    catchUp.mockResolvedValue({ added: 0, failed: true });
+    useRecurring.mockReturnValue({ items: [rec('a', '2026-06-01')], loading: false });
+    const { unmount } = renderHook(() => useRecurringGeneration(group, 'u1'));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    unmount();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it('waits until the recurrences have loaded', () => {
     useRecurring.mockReturnValue({ items: [rec('a', '2026-06-01')], loading: true });
     renderHook(() => useRecurringGeneration(group, 'u1'));
