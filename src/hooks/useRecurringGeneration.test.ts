@@ -1,5 +1,5 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { renderHook } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { renderHook, act } from '@testing-library/react';
 import type { GroupDoc, RecurringDoc } from '../types/models';
 
 const { useRecurring, catchUp, clock } = vi.hoisted(() => ({
@@ -21,6 +21,12 @@ beforeEach(() => {
   catchUp.mockResolvedValue({ added: 1, failed: false });
   clock.value = { today: '2026-06-10', wake: 0 };
 });
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+const MIN = 60_000;
 
 describe('useRecurringGeneration', () => {
   it('adds what is due and skips what is not', () => {
@@ -57,6 +63,36 @@ describe('useRecurringGeneration', () => {
     clock.value = { today: '2026-06-10', wake: 1 };
     rerender();
     expect(catchUp).toHaveBeenCalledTimes(2);
+  });
+
+  it('retries a failed run while the app stays open, backing off, without waiting for a wake', async () => {
+    vi.useFakeTimers();
+    catchUp.mockResolvedValue({ added: 0, failed: true });
+    useRecurring.mockReturnValue({ items: [rec('a', '2026-06-01')], loading: false });
+    renderHook(() => useRecurringGeneration(group, 'u1'));
+    expect(catchUp).toHaveBeenCalledTimes(1);
+
+    await act(() => vi.advanceTimersByTimeAsync(MIN));
+    expect(catchUp).toHaveBeenCalledTimes(2);
+    // Then two minutes, not one.
+    await act(() => vi.advanceTimersByTimeAsync(MIN));
+    expect(catchUp).toHaveBeenCalledTimes(2);
+    await act(() => vi.advanceTimersByTimeAsync(MIN));
+    expect(catchUp).toHaveBeenCalledTimes(3);
+  });
+
+  it('stops retrying once nothing is due', async () => {
+    vi.useFakeTimers();
+    useRecurring.mockReturnValue({ items: [rec('a', '2026-06-01')], loading: false });
+    const { rerender } = renderHook(() => useRecurringGeneration(group, 'u1'));
+    expect(catchUp).toHaveBeenCalledTimes(1);
+
+    // The run landed and the snapshot shows the next date.
+    useRecurring.mockReturnValue({ items: [rec('a', '2026-07-01')], loading: false });
+    rerender();
+    await act(() => vi.advanceTimersByTimeAsync(60 * MIN));
+    expect(catchUp).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it('waits until the recurrences have loaded', () => {
