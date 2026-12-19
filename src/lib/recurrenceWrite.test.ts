@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { RecurringDoc } from '../types/models';
 
 // A fake transaction over one recurrence doc that the test can change between reads.
@@ -7,12 +7,15 @@ const h = vi.hoisted(() => ({
   txSet: vi.fn(),
   txUpdate: vi.fn(),
   fail: null as null | Error,
+  // A transaction that never answers, like a stalled connection.
+  hang: false,
   deleteDoc: vi.fn().mockResolvedValue(undefined),
 }));
 
 vi.mock('firebase/firestore', () => ({
   runTransaction: async (_db: unknown, fn: (tx: unknown) => Promise<unknown>) => {
     if (h.fail) throw h.fail;
+    if (h.hang) return new Promise(() => {});
     return fn({
       get: async () => ({ exists: () => h.current !== null, data: () => h.current }),
       set: h.txSet,
@@ -35,7 +38,9 @@ vi.mock('./converters', () => ({
   recurringCol: (g: string) => ({ path: `groups/${g}/recurring` }),
 }));
 
-import { catchUpRecurring, generateDueOccurrences, occurrenceExpenseId, saveRecurring, removeRecurring } from './recurrenceWrite';
+import {
+  catchUpRecurring, generateDueOccurrences, occurrenceExpenseId, saveRecurring, removeRecurring, TX_TIMEOUT_MS,
+} from './recurrenceWrite';
 import { MAX_CATCH_UP } from './recurrence';
 
 const rec: RecurringDoc = {
@@ -48,8 +53,15 @@ const rec: RecurringDoc = {
 beforeEach(() => {
   vi.clearAllMocks();
   h.fail = null;
+  h.hang = false;
   h.current = { ...rec };
 });
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+const expensesAdded = () => h.txSet.mock.calls.filter(([ref]) => !ref.path.includes('/items/'));
 
 describe('generateDueOccurrences', () => {
   it('adds nothing when nothing is due', async () => {
@@ -99,6 +111,16 @@ describe('generateDueOccurrences', () => {
     expect(warn).toHaveBeenCalled();
     warn.mockRestore();
   });
+
+  it('gives up on a date whose transaction never answers, so the run ends', async () => {
+    vi.useFakeTimers();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    h.hang = true;
+    const run = generateDueOccurrences(rec, '2026-06-08', 'u1');
+    await vi.advanceTimersByTimeAsync(TX_TIMEOUT_MS);
+    expect(await run).toEqual({ added: 0, failed: true });
+    warn.mockRestore();
+  });
 });
 
 describe('catchUpRecurring', () => {
@@ -118,6 +140,34 @@ describe('catchUpRecurring', () => {
   it('starts a new run once the last one has finished', async () => {
     await catchUpRecurring(rec, '2026-06-08', 'u1');
     expect(await catchUpRecurring(rec, '2026-06-15', 'u1')).toEqual({ added: 1, failed: false });
+  });
+
+  it('covers a later day asked for while it is under way', async () => {
+    // Started just before midnight; the new day's tick joins it.
+    const first = catchUpRecurring(rec, '2026-06-08', 'u1');
+    const second = catchUpRecurring(rec, '2026-06-15', 'u1');
+    expect(second).toBe(first);
+    expect(await second).toEqual({ added: 3, failed: false });
+    expect((h.current as RecurringDoc).nextDue).toBe('2026-06-22');
+  });
+
+  it('goes on past the catch-up limit until every due date is added', async () => {
+    // Weekly from 1 June 2026: 40 dates up to 1 March 2027, more than one pass adds.
+    expect(await catchUpRecurring(rec, '2027-03-01', 'u1')).toEqual({ added: 40, failed: false });
+    expect(expensesAdded()).toHaveLength(40);
+    expect((h.current as RecurringDoc).nextDue).toBe('2027-03-08');
+  });
+
+  it('does not let a run that never answers block the next one', async () => {
+    vi.useFakeTimers();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    h.hang = true;
+    const stalled = catchUpRecurring(rec, '2026-06-08', 'u1');
+    await vi.advanceTimersByTimeAsync(TX_TIMEOUT_MS);
+    expect(await stalled).toEqual({ added: 0, failed: true });
+    h.hang = false;
+    expect(await catchUpRecurring(rec, '2026-06-08', 'u1')).toEqual({ added: 2, failed: false });
+    warn.mockRestore();
   });
 
   it('starts a new run after one that failed', async () => {
