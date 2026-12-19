@@ -201,7 +201,7 @@ function App() {
           path="search"
           element={group ? <SearchScreen group={group} /> : <RouteSkeleton />}
         />
-        <Route path="recurring" element={group ? <RecurringList group={group} /> : <RouteSkeleton />} />
+        <Route path="recurring" element={group ? <RecurringList group={group} uid={user.uid} /> : <RouteSkeleton />} />
         <Route path="recurring/new" element={group ? <RecurringEditor key={group.id} group={group} uid={user.uid} /> : <RouteSkeleton />} />
         <Route path="recurring/:id/edit" element={group ? <EditRecurringRoute group={group} uid={user.uid} /> : <RouteSkeleton />} />
         <Route path="tags" element={group ? <TagsScreen group={group} /> : <RouteSkeleton />} />

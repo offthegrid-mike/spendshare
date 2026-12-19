@@ -20,21 +20,59 @@ function anchorOf(startDate: string): number {
   return Number(startDate.slice(8, 10));
 }
 
+export interface CatchUpResult {
+  /** How many expenses were added. */
+  added: number;
+  /**
+   * It stopped on an error (offline, refused) with a date still due. Nothing
+   * was written for that date, so it is tried again on the next run.
+   */
+  failed: boolean;
+  /**
+   * Set when the error was the security rules refusing the write: trying again
+   * won't help until the recurrence is edited (most often, its payer has left
+   * the household).
+   */
+  refused?: true;
+}
+
+function isRefusal(err: unknown): boolean {
+  return (err as { code?: unknown } | null)?.code === 'permission-denied';
+}
+
+/**
+ * How long one date's transaction may take before the run gives up on it. A
+ * stalled connection can leave a transaction unanswered for good, and a run
+ * that never ends would hold up every later one.
+ */
+export const TX_TIMEOUT_MS = 30_000;
+
+function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`No answer after ${ms} ms`)), ms);
+    work.then(
+      (v) => { clearTimeout(timer); resolve(v); },
+      (e: unknown) => { clearTimeout(timer); reject(e); },
+    );
+  });
+}
+
 /**
  * Adds an ordinary expense for each date the recurrence has come due by
- * `today`, oldest first, at most MAX_CATCH_UP per call (the rest is added the
- * next time the app opens). Each date is one transaction that re-reads the
- * recurrence, adds the date only if it is still the next one due, and moves the
- * next date on, so two devices, or an edit made meanwhile, can't add a date
- * twice or move it backwards. Returns how many were added.
+ * `today`, oldest first, at most MAX_CATCH_UP per call (catchUpRecurring goes
+ * round again for the rest). Each date is one transaction that re-reads the
+ * recurrence, adds the date only if it is still the next one due, and moves
+ * the next date on, so two devices, an edit made meanwhile, or a transaction
+ * that answers after the run gave up on it, can't add a date twice or move it
+ * backwards.
  */
-export async function generateDueOccurrences(rec: RecurringDoc, today: string, uid: Uid): Promise<number> {
+export async function generateDueOccurrences(rec: RecurringDoc, today: string, uid: Uid): Promise<CatchUpResult> {
   const recRef = doc(recurringCol(rec.groupId), rec.id);
   let added = 0;
   for (let n = 0; n < MAX_CATCH_UP; n++) {
     let didAdd: boolean;
     try {
-      didAdd = await runTransaction(db, async (tx) => {
+      didAdd = await withTimeout(runTransaction(db, async (tx) => {
         const snap = await tx.get(recRef);
         if (!snap.exists()) return false; // removed meanwhile
         const cur = snap.data();
@@ -72,16 +110,59 @@ export async function generateDueOccurrences(rec: RecurringDoc, today: string, u
         });
         tx.update(recRef, { nextDue: addPeriod(date, cur.period, anchorOf(cur.startDate)), updatedAt: serverTimestamp() });
         return true;
-      });
+      }), TX_TIMEOUT_MS);
     } catch (err) {
-      // Offline or refused: nothing was written, so it is tried again next time.
+      // Offline, refused or no answer: the date is still due, so it is tried again next time.
       console.warn('Recurring expense could not be added', rec.id, err);
-      break;
+      return isRefusal(err) ? { added, failed: true, refused: true } : { added, failed: true };
     }
     if (!didAdd) break;
     added += 1;
   }
-  return added;
+  return { added, failed: false };
+}
+
+/** Passes in one catch-up, a bound in case the next date ever failed to move on. */
+const MAX_PASSES = 12;
+
+interface Run {
+  /** The latest day any caller has asked this run to reach. */
+  today: string;
+  result: Promise<CatchUpResult>;
+}
+
+// The run under way for each recurrence, by group and id.
+const running = new Map<string, Run>();
+
+/**
+ * Adds every date the recurrence has missed up to `today`. There is one run per
+ * recurrence at a time: a call while one is under way (the app's own catch-up,
+ * then the Add missed button, or the new day's tick) shares that run and its
+ * result instead of competing with it for the same dates. The run goes round
+ * again when a later day was asked for meanwhile, or when a pass stopped at
+ * MAX_CATCH_UP, so a caller that joins it gets everything due by its own day.
+ */
+export function catchUpRecurring(rec: RecurringDoc, today: string, uid: Uid): Promise<CatchUpResult> {
+  const key = `${rec.groupId}/${rec.id}`;
+  const current = running.get(key);
+  if (current) {
+    if (today > current.today) current.today = today;
+    return current.result;
+  }
+  const run: Run = { today, result: Promise.resolve({ added: 0, failed: false }) };
+  run.result = (async (): Promise<CatchUpResult> => {
+    let added = 0;
+    for (let pass = 0; pass < MAX_PASSES; pass++) {
+      const upTo = run.today;
+      const r = await generateDueOccurrences(rec, upTo, uid);
+      added += r.added;
+      if (r.failed) return { ...r, added };
+      if (run.today === upTo && r.added < MAX_CATCH_UP) break;
+    }
+    return { added, failed: false };
+  })().finally(() => running.delete(key));
+  running.set(key, run);
+  return run.result;
 }
 
 export interface RecurringInput {

@@ -4,16 +4,20 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import type { GroupDoc, RecurringDoc } from '../../types/models';
 
-const { useRecurring, saveRecurring, removeRecurring, navigate } = vi.hoisted(() => ({
+const { useRecurring, saveRecurring, removeRecurring, catchUpRecurring, navigate, clock } = vi.hoisted(() => ({
   useRecurring: vi.fn(),
   saveRecurring: vi.fn().mockResolvedValue('r1'),
   removeRecurring: vi.fn().mockResolvedValue(undefined),
+  catchUpRecurring: vi.fn(),
   navigate: vi.fn(),
+  clock: { value: { today: '2026-06-10', wake: 0 } },
 }));
 vi.mock('../../hooks/useRecurring', () => ({ useRecurring: (...a: unknown[]) => useRecurring(...a) }));
+vi.mock('../../hooks/useToday', () => ({ useToday: () => clock.value }));
 vi.mock('../../lib/recurrenceWrite', () => ({
   saveRecurring: (...a: unknown[]) => saveRecurring(...a),
   removeRecurring: (...a: unknown[]) => removeRecurring(...a),
+  catchUpRecurring: (...a: unknown[]) => catchUpRecurring(...a),
 }));
 const { cats } = vi.hoisted(() => ({
   cats: {
@@ -54,6 +58,8 @@ const wrap = (ui: React.ReactElement) => render(<MemoryRouter>{ui}</MemoryRouter
 
 beforeEach(() => {
   vi.clearAllMocks();
+  clock.value = { today: '2026-06-10', wake: 0 };
+  catchUpRecurring.mockResolvedValue({ added: 1, failed: false });
   useRecurring.mockReturnValue({ items: [rec], loading: false });
   cats.value = {
     all: [{ id: 'c1', name: 'Housing', order: 0, archived: false }],
@@ -64,24 +70,71 @@ beforeEach(() => {
 
 describe('RecurringList', () => {
   it('shows each recurrence with its period, amount and next date', () => {
-    wrap(<RecurringList group={group} />);
+    wrap(<RecurringList group={group} uid="u1" />);
     expect(screen.getByText('Landlord')).toBeInTheDocument();
     expect(screen.getByText(/Fortnightly · A\$300\.00 · next/)).toBeInTheDocument();
   });
 
   it('says when there are none', () => {
     useRecurring.mockReturnValue({ items: [], loading: false });
-    wrap(<RecurringList group={group} />);
+    wrap(<RecurringList group={group} uid="u1" />);
     expect(screen.getByText('No recurring expenses yet.')).toBeInTheDocument();
   });
 
   it('removes only after confirming', async () => {
     const user = userEvent.setup();
-    wrap(<RecurringList group={group} />);
+    wrap(<RecurringList group={group} uid="u1" />);
     await user.click(screen.getByRole('button', { name: 'Remove Landlord' }));
     expect(removeRecurring).not.toHaveBeenCalled();
     await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Remove' }));
     expect(removeRecurring).toHaveBeenCalledWith('g1', 'r1');
+  });
+
+  it('marks one whose date has come as due, not next', () => {
+    clock.value = { today: '2026-06-16', wake: 0 };
+    wrap(<RecurringList group={group} uid="u1" />);
+    expect(screen.getByText(/Fortnightly · A\$300\.00 · due/)).toBeInTheDocument();
+  });
+
+  it('adds what was missed when asked, and says how many', async () => {
+    const user = userEvent.setup();
+    const later: RecurringDoc = { ...rec, id: 'r2', shopName: 'Gym', nextDue: '2026-07-01' };
+    useRecurring.mockReturnValue({ items: [rec, later], loading: false });
+    clock.value = { today: '2026-06-30', wake: 0 };
+    catchUpRecurring.mockResolvedValue({ added: 2, failed: false });
+    wrap(<RecurringList group={group} uid="u1" />);
+    await user.click(screen.getByRole('button', { name: /Add missed/ }));
+    expect(catchUpRecurring).toHaveBeenCalledTimes(1);
+    expect(catchUpRecurring).toHaveBeenCalledWith(rec, '2026-06-30', 'u1');
+    expect(await screen.findByText('Added 2 missed expenses.')).toBeInTheDocument();
+  });
+
+  it('says nothing was missed when every recurrence is up to date', async () => {
+    const user = userEvent.setup();
+    wrap(<RecurringList group={group} uid="u1" />);
+    await user.click(screen.getByRole('button', { name: /Add missed/ }));
+    expect(catchUpRecurring).not.toHaveBeenCalled();
+    expect(await screen.findByText(/Nothing missed/)).toBeInTheDocument();
+  });
+
+  it('says when what was missed could not be added', async () => {
+    const user = userEvent.setup();
+    clock.value = { today: '2026-06-16', wake: 0 };
+    catchUpRecurring.mockResolvedValue({ added: 0, failed: true });
+    wrap(<RecurringList group={group} uid="u1" />);
+    await user.click(screen.getByRole('button', { name: /Add missed/ }));
+    expect(await screen.findByText(/Could not add the missed expenses/)).toBeInTheDocument();
+  });
+  it('names a recurrence that was refused and says how to fix it', async () => {
+    const user = userEvent.setup();
+    clock.value = { today: '2026-06-16', wake: 0 };
+    catchUpRecurring.mockResolvedValue({ added: 0, failed: true, refused: true });
+    wrap(<RecurringList group={group} uid="u1" />);
+    await user.click(screen.getByRole('button', { name: /Add missed/ }));
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(/Landlord/);
+    expect(alert).toHaveTextContent(/who pays/);
+    expect(alert).not.toHaveTextContent(/connection/);
   });
 });
 
