@@ -28,6 +28,16 @@ export interface CatchUpResult {
    * was written for that date, so it is tried again on the next run.
    */
   failed: boolean;
+  /**
+   * Set when the error was the security rules refusing the write: trying again
+   * won't help until the recurrence is edited (most often, its payer has left
+   * the household).
+   */
+  refused?: true;
+}
+
+function isRefusal(err: unknown): boolean {
+  return (err as { code?: unknown } | null)?.code === 'permission-denied';
 }
 
 /**
@@ -104,7 +114,7 @@ export async function generateDueOccurrences(rec: RecurringDoc, today: string, u
     } catch (err) {
       // Offline, refused or no answer: the date is still due, so it is tried again next time.
       console.warn('Recurring expense could not be added', rec.id, err);
-      return { added, failed: true };
+      return isRefusal(err) ? { added, failed: true, refused: true } : { added, failed: true };
     }
     if (!didAdd) break;
     added += 1;
@@ -146,7 +156,7 @@ export function catchUpRecurring(rec: RecurringDoc, today: string, uid: Uid): Pr
       const upTo = run.today;
       const r = await generateDueOccurrences(rec, upTo, uid);
       added += r.added;
-      if (r.failed) return { added, failed: true };
+      if (r.failed) return { ...r, added };
       if (run.today === upTo && r.added < MAX_CATCH_UP) break;
     }
     return { added, failed: false };

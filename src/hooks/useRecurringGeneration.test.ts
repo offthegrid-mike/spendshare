@@ -95,6 +95,23 @@ describe('useRecurringGeneration', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it('does not keep retrying a recurrence the rules refuse, until it is edited', async () => {
+    vi.useFakeTimers();
+    catchUp.mockResolvedValue({ added: 0, failed: true, refused: true });
+    useRecurring.mockReturnValue({ items: [rec('a', '2026-06-01')], loading: false });
+    const { rerender } = renderHook(() => useRecurringGeneration(group, 'u1'));
+    expect(catchUp).toHaveBeenCalledTimes(1);
+
+    await act(() => vi.advanceTimersByTimeAsync(60 * MIN));
+    expect(catchUp).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
+
+    // Edited (say, a new payer): the snapshot brings a new copy, which is tried.
+    useRecurring.mockReturnValue({ items: [rec('a', '2026-06-01')], loading: false });
+    rerender();
+    expect(catchUp).toHaveBeenCalledTimes(2);
+  });
+
   it('waits until the recurrences have loaded', () => {
     useRecurring.mockReturnValue({ items: [rec('a', '2026-06-01')], loading: true });
     renderHook(() => useRecurringGeneration(group, 'u1'));

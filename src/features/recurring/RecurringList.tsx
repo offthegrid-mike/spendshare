@@ -38,12 +38,27 @@ export default function RecurringList({ group, uid }: { group: GroupDoc; uid: st
     setCatchingUp(false);
     const added = results.reduce((n, r) => n + r.added, 0);
     const addedText = `Added ${added} missed ${added === 1 ? 'expense' : 'expenses'}`;
-    if (results.some((r) => r.failed)) {
-      setError(
-        added > 0
-          ? `${addedText}, but some could not be added. Check your connection and try again.`
-          : 'Could not add the missed expenses. Check your connection and try again.',
-      );
+    // Refused by the rules: trying again won't help, an edit will.
+    const refused = due.filter((_, i) => results[i].refused).map((r) => `“${r.shopName}”`);
+    const unreachable = results.some((r) => r.failed && !r.refused);
+    if (refused.length > 0 || unreachable) {
+      const messages: string[] = [];
+      if (unreachable) {
+        messages.push(
+          added > 0
+            ? `${addedText}, but some could not be added. Check your connection and try again.`
+            : 'Could not add the missed expenses. Check your connection and try again.',
+        );
+      } else if (added > 0) {
+        messages.push(`${addedText}.`);
+      }
+      if (refused.length > 0) {
+        const one = refused.length === 1;
+        messages.push(
+          `${refused.join(', ')} can't be added as ${one ? 'it is' : 'they are'}: edit ${one ? 'it' : 'them'} and check who pays, as they may have left the household.`,
+        );
+      }
+      setError(messages.join(' '));
     } else {
       setCaughtUp(added > 0 ? `${addedText}.` : 'Nothing missed: every recurring expense is up to date.');
     }

@@ -112,6 +112,14 @@ describe('generateDueOccurrences', () => {
     warn.mockRestore();
   });
 
+  it('says when the rules refused it, which trying again won\'t fix', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    h.fail = Object.assign(new Error('Missing or insufficient permissions.'), { code: 'permission-denied' });
+    expect(await generateDueOccurrences(rec, '2026-06-15', 'u2')).toEqual({ added: 0, failed: true, refused: true });
+    expect(await catchUpRecurring(rec, '2026-06-15', 'u2')).toEqual({ added: 0, failed: true, refused: true });
+    warn.mockRestore();
+  });
+
   it('gives up on a date whose transaction never answers, so the run ends', async () => {
     vi.useFakeTimers();
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});

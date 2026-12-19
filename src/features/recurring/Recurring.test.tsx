@@ -125,6 +125,17 @@ describe('RecurringList', () => {
     await user.click(screen.getByRole('button', { name: /Add missed/ }));
     expect(await screen.findByText(/Could not add the missed expenses/)).toBeInTheDocument();
   });
+  it('names a recurrence that was refused and says how to fix it', async () => {
+    const user = userEvent.setup();
+    clock.value = { today: '2026-06-16', wake: 0 };
+    catchUpRecurring.mockResolvedValue({ added: 0, failed: true, refused: true });
+    wrap(<RecurringList group={group} uid="u1" />);
+    await user.click(screen.getByRole('button', { name: /Add missed/ }));
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(/Landlord/);
+    expect(alert).toHaveTextContent(/who pays/);
+    expect(alert).not.toHaveTextContent(/connection/);
+  });
 });
 
 describe('RecurringEditor', () => {
