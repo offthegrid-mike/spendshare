@@ -35,7 +35,7 @@ vi.mock('./converters', () => ({
   recurringCol: (g: string) => ({ path: `groups/${g}/recurring` }),
 }));
 
-import { generateDueOccurrences, occurrenceExpenseId, saveRecurring, removeRecurring } from './recurrenceWrite';
+import { catchUpRecurring, generateDueOccurrences, occurrenceExpenseId, saveRecurring, removeRecurring } from './recurrenceWrite';
 import { MAX_CATCH_UP } from './recurrence';
 
 const rec: RecurringDoc = {
@@ -53,12 +53,12 @@ beforeEach(() => {
 
 describe('generateDueOccurrences', () => {
   it('adds nothing when nothing is due', async () => {
-    expect(await generateDueOccurrences(rec, '2026-05-31', 'u2')).toBe(0);
+    expect(await generateDueOccurrences(rec, '2026-05-31', 'u2')).toEqual({ added: 0, failed: false });
     expect(h.txSet).not.toHaveBeenCalled();
   });
 
   it('adds one expense, its items and the new next date per due date', async () => {
-    expect(await generateDueOccurrences(rec, '2026-06-08', 'u2')).toBe(2);
+    expect(await generateDueOccurrences(rec, '2026-06-08', 'u2')).toEqual({ added: 2, failed: false });
     const expenses = h.txSet.mock.calls.filter(([ref]) => !ref.path.includes('/items/'));
     expect(expenses.map(([ref]) => ref.id)).toEqual([occurrenceExpenseId('r1', '2026-06-01'), occurrenceExpenseId('r1', '2026-06-08')]);
     expect(expenses[0][1]).toMatchObject({ groupId: 'g1', month: '2026-06', shopName: 'Landlord', payerUid: 'u1', total: 30000, itemCount: 1, createdByUid: 'u2' });
@@ -77,25 +77,55 @@ describe('generateDueOccurrences', () => {
   it('works from the recurrence as it is now, not as the caller saw it', async () => {
     // Another device already added 1 June and moved the date on.
     h.current = { ...rec, nextDue: '2026-06-08' };
-    expect(await generateDueOccurrences(rec, '2026-06-08', 'u2')).toBe(1);
+    expect((await generateDueOccurrences(rec, '2026-06-08', 'u2')).added).toBe(1);
     expect(h.txSet.mock.calls[0][0].id).toBe(occurrenceExpenseId('r1', '2026-06-08'));
   });
 
   it('adds nothing when the recurrence was removed meanwhile', async () => {
     h.current = null;
-    expect(await generateDueOccurrences(rec, '2026-06-08', 'u2')).toBe(0);
+    expect(await generateDueOccurrences(rec, '2026-06-08', 'u2')).toEqual({ added: 0, failed: false });
     expect(h.txSet).not.toHaveBeenCalled();
   });
 
   it('adds at most the catch-up limit in one run', async () => {
-    expect(await generateDueOccurrences(rec, '2030-01-01', 'u1')).toBe(MAX_CATCH_UP);
+    expect((await generateDueOccurrences(rec, '2030-01-01', 'u1')).added).toBe(MAX_CATCH_UP);
   });
 
   it('reports a failure instead of hiding it, and writes nothing more', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     h.fail = new Error('denied');
-    expect(await generateDueOccurrences(rec, '2026-06-15', 'u2')).toBe(0);
+    expect(await generateDueOccurrences(rec, '2026-06-15', 'u2')).toEqual({ added: 0, failed: true });
+    expect(h.txSet).not.toHaveBeenCalled();
     expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
+  });
+});
+
+describe('catchUpRecurring', () => {
+  it('adds what is due, like a single run', async () => {
+    expect(await catchUpRecurring(rec, '2026-06-08', 'u2')).toEqual({ added: 2, failed: false });
+  });
+
+  it('shares a run already under way for the same recurrence instead of starting a second', async () => {
+    // The app's own catch-up started; the button is pressed before it has finished.
+    const first = catchUpRecurring(rec, '2026-06-08', 'u1');
+    const second = catchUpRecurring(rec, '2026-06-08', 'u2');
+    expect(second).toBe(first);
+    expect(await second).toEqual({ added: 2, failed: false });
+    expect(h.txSet.mock.calls.filter(([ref]) => !ref.path.includes('/items/'))).toHaveLength(2);
+  });
+
+  it('starts a new run once the last one has finished', async () => {
+    await catchUpRecurring(rec, '2026-06-08', 'u1');
+    expect(await catchUpRecurring(rec, '2026-06-15', 'u1')).toEqual({ added: 1, failed: false });
+  });
+
+  it('starts a new run after one that failed', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    h.fail = new Error('offline');
+    expect(await catchUpRecurring(rec, '2026-06-08', 'u1')).toEqual({ added: 0, failed: true });
+    h.fail = null;
+    expect(await catchUpRecurring(rec, '2026-06-08', 'u1')).toEqual({ added: 2, failed: false });
     warn.mockRestore();
   });
 });

@@ -1,29 +1,28 @@
-import { useEffect, useRef } from 'react';
+import { useEffect } from 'react';
 import { useRecurring } from './useRecurring';
-import { generateDueOccurrences } from '../lib/recurrenceWrite';
-import { dayKey } from '../lib/month';
+import { useToday } from './useToday';
+import { catchUpRecurring } from '../lib/recurrenceWrite';
 import type { GroupDoc } from '../types/models';
 
 /**
  * Adds the expenses a household's recurrences have come due for. There is no
- * server to do it on the day, so it happens when a member has the app open; a
+ * server to do it on the day, so it happens while a member has the app open: on
+ * opening, when a new day starts, and when the app comes back to the
+ * foreground or back online (which also retries a run that failed). A
  * recurrence that was missed catches up, one expense per missed date.
  */
 export function useRecurringGeneration(group: GroupDoc | null, uid: string | undefined): void {
   const household = group && group.kind !== 'trip' ? group.id : null;
   const { items, loading } = useRecurring(household);
-  const inFlight = useRef(new Set<string>());
+  // The recurrences don't change when their day comes, so without the clock
+  // nothing would run until someone edited one.
+  const { today, wake } = useToday();
 
   useEffect(() => {
     if (!household || !uid || loading) return;
-    const today = dayKey(new Date());
     for (const rec of items) {
-      if (rec.nextDue > today) continue;
-      // One run per recurrence: it works through every due date itself, and each
-      // date moves nextDue on, so keying on the date would start a second run.
-      if (inFlight.current.has(rec.id)) continue;
-      inFlight.current.add(rec.id);
-      void generateDueOccurrences(rec, today, uid).finally(() => inFlight.current.delete(rec.id));
+      // One run per recurrence at a time; a call while one is under way joins it.
+      if (rec.nextDue <= today) void catchUpRecurring(rec, today, uid);
     }
-  }, [household, uid, items, loading]);
+  }, [household, uid, items, loading, today, wake]);
 }

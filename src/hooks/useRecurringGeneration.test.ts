@@ -2,13 +2,14 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { renderHook } from '@testing-library/react';
 import type { GroupDoc, RecurringDoc } from '../types/models';
 
-const { useRecurring, generate } = vi.hoisted(() => ({
+const { useRecurring, catchUp, clock } = vi.hoisted(() => ({
   useRecurring: vi.fn(),
-  generate: vi.fn().mockResolvedValue(1),
+  catchUp: vi.fn(),
+  clock: { value: { today: '2026-06-10', wake: 0 } },
 }));
 vi.mock('./useRecurring', () => ({ useRecurring: (...a: unknown[]) => useRecurring(...a) }));
-vi.mock('../lib/recurrenceWrite', () => ({ generateDueOccurrences: (...a: unknown[]) => generate(...a) }));
-vi.mock('../lib/month', () => ({ dayKey: () => '2026-06-10' }));
+vi.mock('./useToday', () => ({ useToday: () => clock.value }));
+vi.mock('../lib/recurrenceWrite', () => ({ catchUpRecurring: (...a: unknown[]) => catchUp(...a) }));
 
 import { useRecurringGeneration } from './useRecurringGeneration';
 
@@ -17,22 +18,51 @@ const rec = (id: string, nextDue: string) => ({ id, groupId: 'g1', nextDue }) as
 
 beforeEach(() => {
   vi.clearAllMocks();
-  generate.mockResolvedValue(1);
+  catchUp.mockResolvedValue({ added: 1, failed: false });
+  clock.value = { today: '2026-06-10', wake: 0 };
 });
 
 describe('useRecurringGeneration', () => {
   it('adds what is due and skips what is not', () => {
     useRecurring.mockReturnValue({ items: [rec('a', '2026-06-10'), rec('b', '2026-06-11')], loading: false });
     renderHook(() => useRecurringGeneration(group, 'u1'));
-    expect(generate).toHaveBeenCalledTimes(1);
-    expect(generate.mock.calls[0][0].id).toBe('a');
-    expect(generate.mock.calls[0][2]).toBe('u1');
+    expect(catchUp).toHaveBeenCalledTimes(1);
+    expect(catchUp.mock.calls[0][0].id).toBe('a');
+    expect(catchUp.mock.calls[0][1]).toBe('2026-06-10');
+    expect(catchUp.mock.calls[0][2]).toBe('u1');
+  });
+
+  it('adds a recurrence on its day while the app stays open, with no edit to set it off', () => {
+    // Opened the day before: nothing is due yet, and the recurrences never change.
+    const items = [rec('a', '2026-06-11')];
+    useRecurring.mockReturnValue({ items, loading: false });
+    const { rerender } = renderHook(() => useRecurringGeneration(group, 'u1'));
+    expect(catchUp).not.toHaveBeenCalled();
+
+    clock.value = { today: '2026-06-11', wake: 1 };
+    rerender();
+    expect(catchUp).toHaveBeenCalledTimes(1);
+    expect(catchUp.mock.calls[0][0].id).toBe('a');
+    expect(catchUp.mock.calls[0][1]).toBe('2026-06-11');
+  });
+
+  it('tries again when the app wakes, after a run that could not add anything', () => {
+    catchUp.mockResolvedValue({ added: 0, failed: true });
+    const items = [rec('a', '2026-06-01')];
+    useRecurring.mockReturnValue({ items, loading: false });
+    const { rerender } = renderHook(() => useRecurringGeneration(group, 'u1'));
+    expect(catchUp).toHaveBeenCalledTimes(1);
+
+    // Back in the foreground, or back online: same day, same recurrences.
+    clock.value = { today: '2026-06-10', wake: 1 };
+    rerender();
+    expect(catchUp).toHaveBeenCalledTimes(2);
   });
 
   it('waits until the recurrences have loaded', () => {
     useRecurring.mockReturnValue({ items: [rec('a', '2026-06-01')], loading: true });
     renderHook(() => useRecurringGeneration(group, 'u1'));
-    expect(generate).not.toHaveBeenCalled();
+    expect(catchUp).not.toHaveBeenCalled();
   });
 
   it('never runs for a trip', () => {
@@ -41,13 +71,9 @@ describe('useRecurringGeneration', () => {
     expect(useRecurring).toHaveBeenCalledWith(null);
   });
 
-  it('does not start a second run for a recurrence while one is under way, even once its date moves on', () => {
-    generate.mockReturnValue(new Promise(() => {}));
+  it('runs nothing without a signed-in member', () => {
     useRecurring.mockReturnValue({ items: [rec('a', '2026-06-01')], loading: false });
-    const { rerender } = renderHook(() => useRecurringGeneration(group, 'u1'));
-    // The first batch landed, so the snapshot shows the next date.
-    useRecurring.mockReturnValue({ items: [rec('a', '2026-06-08')], loading: false });
-    rerender();
-    expect(generate).toHaveBeenCalledTimes(1);
+    renderHook(() => useRecurringGeneration(group, undefined));
+    expect(catchUp).not.toHaveBeenCalled();
   });
 });
