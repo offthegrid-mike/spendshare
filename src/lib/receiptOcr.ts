@@ -27,6 +27,11 @@ const OCR_MODEL = 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning';
 // use. That clears within seconds, so retry with a growing pause before giving up.
 const BUSY_RETRY_DELAYS_MS = [1000, 2000, 4000];
 
+// Limit for one whole scan request, busy retries included. A working scan takes
+// about 6 to 12 seconds; when NVIDIA's image handling is down, requests hang until
+// the proxy's own timeout at about 125 seconds.
+const SCAN_TIMEOUT_MS = 45_000;
+
 function buildPrompt(categoryNames: string[]): string {
   const base =
     'You are a receipt parser. Extract the receipt in this image as strict JSON ' +
@@ -75,6 +80,7 @@ export type ReceiptOcrErrorCode =
   | 'network'
   | 'rate-limit'
   | 'busy'
+  | 'timeout'
   | 'bad-response'
   | 'parse';
 
@@ -312,11 +318,51 @@ export async function pdfFirstPageToDataUrl(file: File): Promise<string> {
   }
 }
 
+function timeoutError(): ReceiptOcrError {
+  return new ReceiptOcrError(
+    'timeout',
+    'The receipt service is not responding. Enter the items manually, or try again later.',
+  );
+}
+
+/** Run a scan request, aborting it with a `timeout` error after SCAN_TIMEOUT_MS. */
+async function withScanTimeout<T>(run: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), SCAN_TIMEOUT_MS);
+  try {
+    return await run(controller.signal);
+  } catch (err) {
+    // An aborted fetch or body read surfaces as some other error; report the cause.
+    throw controller.signal.aborted ? timeoutError() : err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Wait `ms`, or reject as soon as `signal` aborts. */
+function pause(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(timeoutError());
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
 /**
  * POST a request body to the OCR proxy, retrying while the model service is busy
  * (HTTP 503). Other responses, including errors, are returned for the caller to map.
  */
-async function postToProxy(proxyUrl: string, body: string): Promise<Response> {
+async function postToProxy(
+  proxyUrl: string,
+  body: string,
+  signal: AbortSignal,
+): Promise<Response> {
   for (let attempt = 0; ; attempt++) {
     let res: Response;
     try {
@@ -328,6 +374,7 @@ async function postToProxy(proxyUrl: string, body: string): Promise<Response> {
           Accept: 'application/json',
         },
         body,
+        signal,
       });
     } catch {
       throw new ReceiptOcrError('network', 'Network error while scanning. Check your connection.');
@@ -336,7 +383,7 @@ async function postToProxy(proxyUrl: string, body: string): Promise<Response> {
     if (attempt >= BUSY_RETRY_DELAYS_MS.length) {
       throw new ReceiptOcrError('busy', 'The receipt service is busy right now. Try again in a moment.');
     }
-    await new Promise((resolve) => setTimeout(resolve, BUSY_RETRY_DELAYS_MS[attempt]));
+    await pause(BUSY_RETRY_DELAYS_MS[attempt], signal);
   }
 }
 
@@ -354,6 +401,15 @@ export async function requestReceiptOcr(
     throw new ReceiptOcrError('not-configured', 'Receipt scanning is not configured.');
   }
 
+  return withScanTimeout((signal) => fetchReceipt(proxyUrl, dataUrl, categoryNames, signal));
+}
+
+async function fetchReceipt(
+  proxyUrl: string,
+  dataUrl: string,
+  categoryNames: string[],
+  signal: AbortSignal,
+): Promise<ParsedReceipt> {
   const res = await postToProxy(
     proxyUrl,
     JSON.stringify({
@@ -373,10 +429,15 @@ export async function requestReceiptOcr(
         },
       ],
     }),
+    signal,
   );
 
   if (res.status === 429) {
     throw new ReceiptOcrError('rate-limit', 'Too many scans right now — wait a moment and retry.');
+  }
+  // 504 is a gateway timeout; 524 is Cloudflare's code for the same thing.
+  if (res.status === 504 || res.status === 524) {
+    throw timeoutError();
   }
   if (!res.ok) {
     throw new ReceiptOcrError('bad-response', 'The receipt service returned an error.');

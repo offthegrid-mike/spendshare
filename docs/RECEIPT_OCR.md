@@ -36,7 +36,9 @@ photo then took up to 108 seconds and about 4,800 tokens, and sometimes failed (
 the proxy). Each request now turns reasoning off (`chat_template_kwargs.enable_thinking: false`), and
 the same photo answers in about 6 to 12 seconds with the same items and total. Busy responses (HTTP
 503 `ResourceExhausted`, NVIDIA's shared capacity) are retried up to three times before the app shows
-a "busy" message. The receipt date is not requested and never copied into the form: the model
+a "busy" message. The whole scan, retries included, stops after 45 seconds (`SCAN_TIMEOUT_MS`) and
+suggests manual entry: in December 2026 NVIDIA's image requests hung until the proxy's 125-second
+timeout while text requests still worked. The receipt date is not requested and never copied into the form: the model
 invented dates that the photo did not show, so the user sets the date.
 
 The browser does **not** call NVIDIA directly — see the CORS/key section below.
