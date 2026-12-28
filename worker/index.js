@@ -3,13 +3,22 @@
 // The browser can't call NVIDIA's API directly (no CORS), and we don't want the
 // API key in the client bundle. This tiny Worker holds the key as a secret,
 // forwards the chat/completions request to NVIDIA, and returns the response with
-// CORS headers so the SpendShare PWA can read it.
+// CORS headers so the SpendShare PWA can read it. When NVIDIA hangs or fails, it
+// sends the same receipt to Cloudflare Workers AI instead (the `AI` binding).
 //
 // Deploy: see worker/README.md
 //   wrangler secret put NVIDIA_API_KEY        (required)
 //   wrangler secret put ALLOWED_ORIGINS       (recommended, comma-separated)
 
 const NVIDIA_ENDPOINT = 'https://integrate.api.nvidia.com/v1/chat/completions';
+
+const FALLBACK_MODEL = '@cf/google/gemma-4-26b-a4b-it';
+const FALLBACK_MAX_TOKENS = 1024;
+
+// Together these must stay under the app's own limit for a scan, SCAN_TIMEOUT_MS
+// (45 seconds) in src/lib/receiptOcr.ts, with room left for the upload.
+const NVIDIA_TIMEOUT_MS = 15_000;
+const FALLBACK_TIMEOUT_MS = 25_000;
 
 function parseAllowed(env) {
   return (env.ALLOWED_ORIGINS || '')
@@ -28,6 +37,83 @@ function corsHeaders(origin, allowed) {
     'Access-Control-Max-Age': '86400',
     Vary: 'Origin',
   };
+}
+
+/** Run `run(signal)`; after `ms`, abort the signal and reject. */
+async function withTimeout(ms, run) {
+  const controller = new AbortController();
+  let timer;
+  const timeout = new Promise((_resolve, reject) => {
+    timer = setTimeout(() => {
+      reject(new Error('timeout'));
+      controller.abort();
+    }, ms);
+  });
+  try {
+    return await Promise.race([run(controller.signal), timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Forward the client's body to NVIDIA. Returns null if no complete response arrives in time. */
+async function askNvidia(body, env) {
+  try {
+    return await withTimeout(NVIDIA_TIMEOUT_MS, async (signal) => {
+      const res = await fetch(NVIDIA_ENDPOINT, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${env.NVIDIA_API_KEY}`,
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body,
+        signal,
+      });
+      return { ok: res.ok, status: res.status, text: await res.text() };
+    });
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The messages to send to the fallback, or null when the request has no image.
+ * Only image requests qualify, so the proxy can't be used as a general chatbot.
+ */
+function fallbackMessages(body) {
+  let messages;
+  try {
+    messages = JSON.parse(body)?.messages;
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(messages)) return null;
+  const hasImage = messages.some(
+    (m) => Array.isArray(m?.content) && m.content.some((part) => part?.type === 'image_url'),
+  );
+  return hasImage ? messages : null;
+}
+
+/** Ask Workers AI to read the receipt. Returns the answer text, or null on any failure. */
+async function askCloudflare(messages, env) {
+  try {
+    const answer = await withTimeout(FALLBACK_TIMEOUT_MS, () =>
+      env.AI.run(FALLBACK_MODEL, {
+        messages,
+        temperature: 0.1,
+        max_completion_tokens: FALLBACK_MAX_TOKENS,
+        // Reasoning would use up the token limit before the answer.
+        chat_template_kwargs: { enable_thinking: false },
+      }),
+    );
+    // Workers AI models answer in either of two shapes, and `response` may be parsed JSON.
+    const content = answer?.choices?.[0]?.message?.content ?? answer?.response;
+    if (!content) return null;
+    return typeof content === 'string' ? content : JSON.stringify(content);
+  } catch {
+    return null;
+  }
 }
 
 export default {
@@ -52,30 +138,23 @@ export default {
       });
     }
 
-    // Forward the client's JSON body (model, messages) unchanged.
-    const body = await request.text();
-    let upstream;
-    try {
-      upstream = await fetch(NVIDIA_ENDPOINT, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${env.NVIDIA_API_KEY}`,
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-        },
-        body,
-      });
-    } catch {
-      return new Response(JSON.stringify({ error: 'Upstream request failed' }), {
-        status: 502,
-        headers: { ...cors, 'Content-Type': 'application/json' },
-      });
-    }
+    const reply = (status, text) =>
+      new Response(text, { status, headers: { ...cors, 'Content-Type': 'application/json' } });
 
-    const text = await upstream.text();
-    return new Response(text, {
-      status: upstream.status,
-      headers: { ...cors, 'Content-Type': 'application/json' },
-    });
+    const body = await request.text();
+    const nvidia = await askNvidia(body, env);
+    if (nvidia?.ok) return reply(nvidia.status, nvidia.text);
+    // Log the provider and status only: never receipt content.
+    console.warn(`NVIDIA failed: ${nvidia ? nvidia.status : 'no response'}`);
+
+    const messages = fallbackMessages(body);
+    if (!messages && nvidia) return reply(nvidia.status, nvidia.text);
+
+    const content = messages && (await askCloudflare(messages, env));
+    if (content) return reply(200, JSON.stringify({ choices: [{ message: { content } }] }));
+    if (messages) console.warn('Workers AI failed');
+
+    // 504, not 503: the app retries a 503, which would repeat this whole sequence.
+    return reply(504, JSON.stringify({ error: 'No receipt provider answered' }));
   },
 };

@@ -41,6 +41,19 @@ suggests manual entry: in December 2026 NVIDIA's image requests hung until the p
 timeout while text requests still worked. The receipt date is not requested and never copied into the form: the model
 invented dates that the photo did not show, so the user sets the date.
 
+### Fallback when NVIDIA fails
+
+In December 2026 NVIDIA stopped answering image requests on every model while text still worked, so the
+Worker now has a second provider. It gives NVIDIA 15 seconds. If NVIDIA hangs or returns any error, the
+Worker sends the same messages to **Cloudflare Workers AI** (`FALLBACK_MODEL` in `worker/index.js`) for up
+to 25 seconds. If both fail it returns HTTP 504, and the app suggests manual entry. The two limits must
+total less than the app's 45 seconds.
+
+- **Cost:** Workers AI includes 10,000 neurons a day. Past that, the free Workers plan returns errors and
+  the paid plan charges.
+- **Privacy:** Cloudflare says it neither stores standard requests nor trains on them
+  ([data usage](https://developers.cloudflare.com/workers-ai/platform/data-usage/)).
+
 The browser does **not** call NVIDIA directly — see the CORS/key section below.
 
 ### Request shape (what the browser sends to the proxy → NVIDIA)

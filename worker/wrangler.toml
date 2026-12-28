@@ -14,6 +14,11 @@ workers_dev = true
 # We don't use Cloudflare per-version preview URLs.
 preview_urls = false
 
+# Workers AI: reads the receipt when NVIDIA hangs or fails. Free allowance of
+# 10,000 neurons a day; no API key needed.
+[ai]
+binding = "AI"
+
 # Secrets (set with `npx wrangler secret put <NAME>` — do NOT commit values):
 #   NVIDIA_API_KEY   (required) your nvapi-... key from build.nvidia.com
 #   ALLOWED_ORIGINS  (recommended) comma-separated origins allowed to call the
