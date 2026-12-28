@@ -115,11 +115,11 @@ describe('OCR proxy: Cloudflare fallback', () => {
     await worker.fetch(post(), env());
     expect(run).toHaveBeenCalledTimes(1);
     const [model, input] = run.mock.calls[0];
-    expect(model).toBe('@cf/google/gemma-4-26b-a4b-it');
+    expect(model).toBe('@cf/qwen/qwen3.8-27b');
     expect(input).toEqual({
       messages: MESSAGES,
       temperature: 0.1,
-      max_completion_tokens: 1024,
+      max_completion_tokens: 2048,
       chat_template_kwargs: { enable_thinking: false },
     });
   });
@@ -171,13 +171,13 @@ describe('OCR proxy: both providers fail', () => {
     expect((await worker.fetch(post(), env({ AI: undefined }))).status).toBe(504);
   });
 
-  it('gives Workers AI 25 seconds, so both limits total 40', async () => {
+  it('gives Workers AI 40 seconds, so both limits total 55', async () => {
     vi.useFakeTimers();
     fetchMock.mockImplementation(hangingFetch);
     run.mockImplementation(() => new Promise(() => {}));
     let status = 0;
     const pending = worker.fetch(post(), env()).then((r: Response) => (status = r.status));
-    await vi.advanceTimersByTimeAsync(39_999);
+    await vi.advanceTimersByTimeAsync(54_999);
     expect(status).toBe(0);
     await vi.advanceTimersByTimeAsync(1);
     await pending;

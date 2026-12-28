@@ -36,7 +36,7 @@ photo then took up to 108 seconds and about 4,800 tokens, and sometimes failed (
 the proxy). Each request now turns reasoning off (`chat_template_kwargs.enable_thinking: false`), and
 the same photo answers in about 6 to 12 seconds with the same items and total. Busy responses (HTTP
 503 `ResourceExhausted`, NVIDIA's shared capacity) are retried up to three times before the app shows
-a "busy" message. The whole scan, retries included, stops after 45 seconds (`SCAN_TIMEOUT_MS`) and
+a "busy" message. The whole scan, retries included, stops after 60 seconds (`SCAN_TIMEOUT_MS`) and
 suggests manual entry: in December 2026 NVIDIA's image requests hung until the proxy's 125-second
 timeout while text requests still worked. The receipt date is not requested and never copied into the form: the model
 invented dates that the photo did not show, so the user sets the date.
@@ -46,10 +46,24 @@ invented dates that the photo did not show, so the user sets the date.
 In December 2026 NVIDIA stopped answering image requests on every model while text still worked, so the
 Worker now has a second provider. It gives NVIDIA 15 seconds. If NVIDIA hangs or returns any error, the
 Worker sends the same messages to **Cloudflare Workers AI** (`FALLBACK_MODEL` in `worker/index.js`) for up
-to 25 seconds. If both fail it returns HTTP 504, and the app suggests manual entry. The two limits must
-total less than the app's 45 seconds.
+to 40 seconds. If both fail it returns HTTP 504, and the app suggests manual entry. The two limits must
+total less than the app's 60 seconds.
 
-- **Cost:** Workers AI includes 10,000 neurons a day. Past that, the free Workers plan returns errors and
+The fallback model is `@cf/qwen/qwen3.8-27b`, chosen in December 2026 by comparing Workers AI models on a
+15-item supermarket receipt and a made-up 10-item receipt that was tilted and blurred:
+
+| Model | Supermarket receipt | Tilted receipt | Time (15 items) | Neurons (15 items) |
+| --- | --- | --- | --- | --- |
+| **Qwen 3.8 27B** ✅ | 15/15 twice, 11/15 once | 10/10 | 17–33 s | ~260 |
+| Gemma 4 26B | 15/15 | 4/10 | 7–30 s | ~21 |
+| Mistral Small 3.1 24B | 14/15 | 7/10 | ~12 s | ~60 |
+
+Qwen's 11/15 run gave four multi-buy lines as one unit at the line total, so the money was still right.
+Gemma and Mistral gave items the price of the line next to them while still reporting the right total.
+Llama 4 Scout took 41 seconds. The prompt tells models to use the line price for items sold by weight;
+without that, Gemma and Mistral used the per-kg price.
+
+- **Cost:** Workers AI includes 10,000 neurons a day, about 38 scans of 15-item receipts. Past that, the free Workers plan returns errors and
   the paid plan charges.
 - **Privacy:** Cloudflare says it neither stores standard requests nor trains on them
   ([data usage](https://developers.cloudflare.com/workers-ai/platform/data-usage/)).

@@ -319,6 +319,17 @@ describe('requestReceiptOcr', () => {
     expect(prompt).not.toMatch(/date/i);
   });
 
+  it('asks for the line price, not the per-kg price, on items sold by weight', async () => {
+    (fetch as unknown as ReturnType<typeof vi.fn>).mockResolvedValue(
+      jsonResponse('{"shopName":"X"}'),
+    );
+    await requestReceiptOcr(DATA_URL);
+    const init = (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls[0][1] as RequestInit;
+    const prompt = JSON.parse(init.body as string).messages[0].content[0].text as string;
+    expect(prompt).toContain('sold by weight');
+    expect(prompt).toContain('not the per-kg price');
+  });
+
   it('retries a busy (503) response and succeeds on a later attempt', async () => {
     vi.useFakeTimers();
     try {
@@ -377,10 +388,10 @@ describe('requestReceiptOcr', () => {
       return scan;
     }
 
-    it('gives up after 45 seconds and suggests manual entry', async () => {
+    it('gives up after 60 seconds and suggests manual entry', async () => {
       vi.mocked(fetch).mockImplementation((_url, init) => untilAborted(init?.signal));
       const scan = startScan();
-      await vi.advanceTimersByTimeAsync(44_000);
+      await vi.advanceTimersByTimeAsync(59_000);
       expect(scan.error).toBeUndefined();
       await vi.advanceTimersByTimeAsync(1_000);
       expect(scan.error).toMatchObject(DOWN);
@@ -393,27 +404,27 @@ describe('requestReceiptOcr', () => {
         json: () => untilAborted(init?.signal),
       }) as unknown as Response);
       const scan = startScan();
-      await vi.advanceTimersByTimeAsync(45_000);
+      await vi.advanceTimersByTimeAsync(60_000);
       expect(scan.error).toMatchObject(DOWN);
     });
 
-    it('counts busy retries toward the same 45 seconds', async () => {
+    it('counts busy retries toward the same 60 seconds', async () => {
       vi.mocked(fetch)
         .mockResolvedValueOnce(jsonResponse('', false, 503))
         .mockImplementation((_url, init) => untilAborted(init?.signal));
       const scan = startScan();
-      await vi.advanceTimersByTimeAsync(45_000);
+      await vi.advanceTimersByTimeAsync(60_000);
       expect(scan.error).toMatchObject(DOWN);
     });
 
     it('stops retrying when time runs out during a busy pause', async () => {
       // The first answer takes 44.5s, so the 1s pause after it crosses the limit.
       vi.mocked(fetch).mockImplementation(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 44_500));
+        await new Promise((resolve) => setTimeout(resolve, 59_500));
         return jsonResponse('', false, 503);
       });
       const scan = startScan();
-      await vi.advanceTimersByTimeAsync(45_000);
+      await vi.advanceTimersByTimeAsync(60_000);
       expect(scan.error).toMatchObject(DOWN);
       await vi.runAllTimersAsync();
       expect(fetch).toHaveBeenCalledTimes(1);

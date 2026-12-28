@@ -28,9 +28,9 @@ const OCR_MODEL = 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning';
 const BUSY_RETRY_DELAYS_MS = [1000, 2000, 4000];
 
 // Limit for one whole scan request, busy retries included. A working scan takes
-// about 6 to 12 seconds; when NVIDIA's image handling is down, requests hang until
-// the proxy's own timeout at about 125 seconds.
-const SCAN_TIMEOUT_MS = 45_000;
+// about 6 to 12 seconds. When NVIDIA is down, the proxy waits 15 seconds for it and
+// then up to 40 for its fallback (worker/index.js), so this must stay above 55.
+const SCAN_TIMEOUT_MS = 60_000;
 
 function buildPrompt(categoryNames: string[]): string {
   const base =
@@ -41,6 +41,8 @@ function buildPrompt(categoryNames: string[]): string {
     '"amount" is the PER-ITEM (unit) price and "quantity" is how many units were bought. ' +
     'If a line shows a total for multiple units (e.g. "2 @ $2.75" = 5.50), set amount to the unit ' +
     'price (2.75) and quantity to 2. For a single unit, quantity is 1 and amount is that line price. ' +
+    'If an item is sold by weight (e.g. "0.570 kg @ $4.90/kg" = 2.79), set amount to the line price ' +
+    '(2.79), not the per-kg price, and quantity to 1. ' +
     'Include only real purchased line items (skip subtotals, tax, and totals as items). ';
   const categoryRule =
     categoryNames.length > 0

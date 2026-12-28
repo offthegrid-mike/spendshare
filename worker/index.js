@@ -12,13 +12,15 @@
 
 const NVIDIA_ENDPOINT = 'https://integrate.api.nvidia.com/v1/chat/completions';
 
-const FALLBACK_MODEL = '@cf/google/gemma-4-26b-a4b-it';
-const FALLBACK_MAX_TOKENS = 1024;
+// Chosen by accuracy on receipt images: see docs/RECEIPT_OCR.md before swapping it.
+const FALLBACK_MODEL = '@cf/qwen/qwen3.8-27b';
+// About 55 tokens per item, so room for roughly 35 items.
+const FALLBACK_MAX_TOKENS = 2048;
 
 // Together these must stay under the app's own limit for a scan, SCAN_TIMEOUT_MS
-// (45 seconds) in src/lib/receiptOcr.ts, with room left for the upload.
+// (60 seconds) in src/lib/receiptOcr.ts, with room left for the upload.
 const NVIDIA_TIMEOUT_MS = 15_000;
-const FALLBACK_TIMEOUT_MS = 25_000;
+const FALLBACK_TIMEOUT_MS = 40_000;
 
 function parseAllowed(env) {
   return (env.ALLOWED_ORIGINS || '')
