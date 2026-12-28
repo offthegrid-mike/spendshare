@@ -4,8 +4,12 @@ The NVIDIA API can't be called from the browser (no CORS) and we don't want the
 API key in the client bundle. This Worker holds the key as a secret, forwards the
 request to NVIDIA, and returns the response with CORS headers.
 
-It's a passthrough: the SpendShare client POSTs the same chat/completions JSON it
-would send to NVIDIA, and the Worker adds the `Authorization` header.
+The SpendShare client POSTs the same chat/completions JSON it would send to NVIDIA,
+and the Worker adds the `Authorization` header.
+
+If NVIDIA returns an error or does not answer within 15 seconds, the Worker sends the
+receipt to Cloudflare Workers AI instead, through the `AI` binding in `wrangler.toml`.
+That needs no API key. See `docs/RECEIPT_OCR.md`.
 
 ## Deploy (free tier, no credit card)
 
@@ -61,6 +65,8 @@ If you put the Worker on a custom domain instead, add that origin to `connect-sr
 
 ## Notes
 
-- Free tier: 100,000 requests/day — far above receipt-scanning needs.
+- Free tier: 100,000 requests/day — far above receipt-scanning needs. The Workers AI
+  fallback has its own free allowance of 10,000 neurons a day.
+- `npx wrangler tail` shows which provider failed and why. Receipt contents are never logged.
 - The NVIDIA key lives only in the Worker secret; it is never shipped to the browser.
 - To rotate the key: re-run `wrangler secret put NVIDIA_API_KEY` and redeploy.
