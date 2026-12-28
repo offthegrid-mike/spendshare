@@ -349,4 +349,87 @@ describe('requestReceiptOcr', () => {
       vi.useRealTimers();
     }
   });
+
+  describe('when the receipt service hangs', () => {
+    const DOWN = { code: 'timeout', userMessage: expect.stringMatching(/manually/i) };
+
+    // Like the real fetch: stays pending until the request's signal aborts it.
+    function untilAborted(signal?: AbortSignal | null): Promise<never> {
+      return new Promise((_resolve, reject) => {
+        signal?.addEventListener('abort', () => reject(signal.reason));
+      });
+    }
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    // Start a scan and record how it settles, so a test can check it is still pending.
+    function startScan() {
+      const scan: { error?: unknown } = {};
+      void requestReceiptOcr(DATA_URL).catch((e: unknown) => {
+        scan.error = e;
+      });
+      return scan;
+    }
+
+    it('gives up after 45 seconds and suggests manual entry', async () => {
+      vi.mocked(fetch).mockImplementation((_url, init) => untilAborted(init?.signal));
+      const scan = startScan();
+      await vi.advanceTimersByTimeAsync(44_000);
+      expect(scan.error).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(scan.error).toMatchObject(DOWN);
+    });
+
+    it('also times out when the response starts but its body never arrives', async () => {
+      vi.mocked(fetch).mockImplementation(async (_url, init) => ({
+        ok: true,
+        status: 200,
+        json: () => untilAborted(init?.signal),
+      }) as unknown as Response);
+      const scan = startScan();
+      await vi.advanceTimersByTimeAsync(45_000);
+      expect(scan.error).toMatchObject(DOWN);
+    });
+
+    it('counts busy retries toward the same 45 seconds', async () => {
+      vi.mocked(fetch)
+        .mockResolvedValueOnce(jsonResponse('', false, 503))
+        .mockImplementation((_url, init) => untilAborted(init?.signal));
+      const scan = startScan();
+      await vi.advanceTimersByTimeAsync(45_000);
+      expect(scan.error).toMatchObject(DOWN);
+    });
+
+    it('stops retrying when time runs out during a busy pause', async () => {
+      // The first answer takes 44.5s, so the 1s pause after it crosses the limit.
+      vi.mocked(fetch).mockImplementation(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 44_500));
+        return jsonResponse('', false, 503);
+      });
+      const scan = startScan();
+      await vi.advanceTimersByTimeAsync(45_000);
+      expect(scan.error).toMatchObject(DOWN);
+      await vi.runAllTimersAsync();
+      expect(fetch).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([504, 524])('reports a gateway timeout (HTTP %i) the same way', async (status) => {
+      vi.mocked(fetch).mockResolvedValue(jsonResponse('', false, status));
+      const scan = startScan();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(scan.error).toMatchObject(DOWN);
+    });
+
+    it('leaves no timer running after a successful scan', async () => {
+      vi.mocked(fetch).mockResolvedValue(jsonResponse('{"shopName":"X"}'));
+      await requestReceiptOcr(DATA_URL);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+  });
 });
