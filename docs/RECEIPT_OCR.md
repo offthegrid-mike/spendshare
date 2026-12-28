@@ -34,9 +34,9 @@ quickly but took over 100 seconds on receipt images, past Cloudflare's edge time
 October 2026, Nemotron 3 Nano Omni (a reasoning model) was first used with reasoning on. A real phone
 photo then took up to 108 seconds and about 4,800 tokens, and sometimes failed (HTTP 500, or 524 at
 the proxy). Each request now turns reasoning off (`chat_template_kwargs.enable_thinking: false`), and
-the same photo answers in about 6 to 12 seconds with the same items and total. Busy responses (HTTP
-503 `ResourceExhausted`, NVIDIA's shared capacity) are retried up to three times before the app shows
-a "busy" message. The whole scan, retries included, stops after 60 seconds (`SCAN_TIMEOUT_MS`) and
+the same photo answers in about 6 to 12 seconds with the same items and total. When NVIDIA's
+shared capacity is busy (HTTP 503 `ResourceExhausted`), the Worker goes straight to its fallback (below);
+the app itself only retries a 503 that comes from the proxy. The whole scan, retries included, stops after 60 seconds (`SCAN_TIMEOUT_MS`) and
 suggests manual entry: in December 2026 NVIDIA's image requests hung until the proxy's 125-second
 timeout while text requests still worked. The receipt date is not requested and never copied into the form: the model
 invented dates that the photo did not show, so the user sets the date.

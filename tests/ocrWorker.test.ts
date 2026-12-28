@@ -193,4 +193,24 @@ describe('OCR proxy: both providers fail', () => {
     expect(logged).toContain('Workers AI');
     expect(logged).not.toContain('SECRETIMAGE');
   });
+
+  it.each([
+    ['its error code', () => Promise.reject(new Error('8007: bad SECRETIMAGE')), 'error 8007'],
+    ['its prefixed error code', () => Promise.reject(new Error('AiError: 3036: used up')), 'error 3036'],
+    ['an error without a code', () => Promise.reject(new Error('lost 1234: SECRETIMAGE')), 'error'],
+    ['an empty answer', () => Promise.resolve({}), 'empty answer'],
+  ])('logs why Workers AI failed: %s', async (_label, answer, reason) => {
+    run.mockImplementation(answer);
+    await worker.fetch(post(), env());
+    expect(warn).toHaveBeenLastCalledWith(`Workers AI failed: ${reason}`);
+  });
+
+  it('logs a Workers AI timeout as a timeout', async () => {
+    vi.useFakeTimers();
+    run.mockImplementation(() => new Promise(() => {}));
+    const pending = worker.fetch(post(), env());
+    await vi.advanceTimersByTimeAsync(40_000);
+    await pending;
+    expect(warn).toHaveBeenLastCalledWith('Workers AI failed: timeout');
+  });
 });

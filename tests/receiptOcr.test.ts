@@ -418,7 +418,7 @@ describe('requestReceiptOcr', () => {
     });
 
     it('stops retrying when time runs out during a busy pause', async () => {
-      // The first answer takes 44.5s, so the 1s pause after it crosses the limit.
+      // The first answer takes 59.5s, so the 1s pause after it crosses the limit.
       vi.mocked(fetch).mockImplementation(async () => {
         await new Promise((resolve) => setTimeout(resolve, 59_500));
         return jsonResponse('', false, 503);

@@ -23,8 +23,8 @@ import { normalizeNameKey } from './textNormalize';
 // Chosen by measured latency and accuracy on receipt images (docs/RECEIPT_OCR.md).
 const OCR_MODEL = 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning';
 
-// NVIDIA's shared capacity answers 503 "ResourceExhausted" when every slot is in
-// use. That clears within seconds, so retry with a growing pause before giving up.
+// A 503 from the proxy itself usually clears within seconds, so retry with a growing
+// pause before giving up. NVIDIA's own 503s are handled by the proxy's fallback.
 const BUSY_RETRY_DELAYS_MS = [1000, 2000, 4000];
 
 // Limit for one whole scan request, busy retries included. A working scan takes

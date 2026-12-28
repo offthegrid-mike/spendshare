@@ -67,6 +67,6 @@ If you put the Worker on a custom domain instead, add that origin to `connect-sr
 
 - Free tier: 100,000 requests/day — far above receipt-scanning needs. The Workers AI
   fallback has its own free allowance of 10,000 neurons a day.
-- `npx wrangler tail` shows which provider failed. Receipt contents are never logged.
+- `npx wrangler tail` shows which provider failed and why. Receipt contents are never logged.
 - The NVIDIA key lives only in the Worker secret; it is never shipped to the browser.
 - To rotate the key: re-run `wrangler secret put NVIDIA_API_KEY` and redeploy.

@@ -81,7 +81,7 @@ async function askNvidia(body, env) {
 
 /**
  * The messages to send to the fallback, or null when the request has no image.
- * Only image requests qualify, so the proxy can't be used as a general chatbot.
+ * Text-only requests don't qualify, which limits casual misuse of the free allowance.
  */
 function fallbackMessages(body) {
   let messages;
@@ -95,6 +95,14 @@ function fallbackMessages(body) {
     (m) => Array.isArray(m?.content) && m.content.some((part) => part?.type === 'image_url'),
   );
   return hasImage ? messages : null;
+}
+
+/** Why Workers AI failed, safe to log: the raw message could quote the receipt. */
+function failureReason(err) {
+  const message = String(err?.message ?? '');
+  if (message === 'timeout') return message;
+  const code = /^(?:AiError: )?(\d{4}):/.exec(message)?.[1];
+  return code ? `error ${code}` : 'error';
 }
 
 /** Ask Workers AI to read the receipt. Returns the answer text, or null on any failure. */
@@ -111,9 +119,13 @@ async function askCloudflare(messages, env) {
     );
     // Workers AI models answer in either of two shapes, and `response` may be parsed JSON.
     const content = answer?.choices?.[0]?.message?.content ?? answer?.response;
-    if (!content) return null;
+    if (!content) {
+      console.warn('Workers AI failed: empty answer');
+      return null;
+    }
     return typeof content === 'string' ? content : JSON.stringify(content);
-  } catch {
+  } catch (err) {
+    console.warn(`Workers AI failed: ${failureReason(err)}`);
     return null;
   }
 }
@@ -146,15 +158,18 @@ export default {
     const body = await request.text();
     const nvidia = await askNvidia(body, env);
     if (nvidia?.ok) return reply(nvidia.status, nvidia.text);
-    // Log the provider and status only: never receipt content.
+    // Log the provider and reason only: never receipt content.
     console.warn(`NVIDIA failed: ${nvidia ? nvidia.status : 'no response'}`);
 
     const messages = fallbackMessages(body);
-    if (!messages && nvidia) return reply(nvidia.status, nvidia.text);
+    if (!messages) {
+      return nvidia
+        ? reply(nvidia.status, nvidia.text)
+        : reply(504, JSON.stringify({ error: 'NVIDIA did not answer' }));
+    }
 
-    const content = messages && (await askCloudflare(messages, env));
+    const content = await askCloudflare(messages, env);
     if (content) return reply(200, JSON.stringify({ choices: [{ message: { content } }] }));
-    if (messages) console.warn('Workers AI failed');
 
     // 504, not 503: the app retries a 503, which would repeat this whole sequence.
     return reply(504, JSON.stringify({ error: 'No receipt provider answered' }));
